@@ -496,9 +496,10 @@ class WaxmoonArchitectureTest {
         }
         val repo = WaxmoonRepository(engine, FakeHostPackageSource(tempFolder.root))
         val controller = ShellController(
-            repo,
-            CoroutineScope(Dispatchers.Unconfined),
-            Dispatchers.Unconfined
+            repo = repo,
+            scope = CoroutineScope(Dispatchers.Unconfined),
+            ioDispatcher = Dispatchers.Unconfined,
+            postDispatchTimeoutMs = 5_000L
         )
         val app = AppEntry("com.example.app", "Example", null)
 
@@ -507,6 +508,32 @@ class WaxmoonArchitectureTest {
 
         controller.onHostStopped()
         assertNull(controller.state.value.launchingApp)
+    }
+
+    @Test
+    fun shellController_launchApp_clearsOverlayIfHostNeverStops() = runBlocking {
+        val engine = FakeVirtualEngine().apply {
+            installed += WaxmoonRepository.GMS_PACKAGES
+        }
+        val repo = WaxmoonRepository(engine, FakeHostPackageSource(tempFolder.root), ioDispatcher = Dispatchers.Unconfined)
+        val controller = ShellController(
+            repo = repo,
+            scope = CoroutineScope(Dispatchers.Unconfined),
+            ioDispatcher = Dispatchers.Unconfined,
+            postDispatchTimeoutMs = 50L
+        )
+        val msgs = mutableListOf<String>()
+        val job = launch(Dispatchers.Unconfined) {
+            controller.messages.collect { msgs += it }
+        }
+        try {
+            controller.launchApp(AppEntry("com.example.silent", "SilentApp", null)) {}
+            kotlinx.coroutines.delay(150L)
+            assertNull(controller.state.value.launchingApp)
+            assertTrue(msgs.any { it.contains("SilentApp did not open") })
+        } finally {
+            job.cancel()
+        }
     }
 
     @Test

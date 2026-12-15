@@ -9,6 +9,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -41,7 +42,8 @@ class ShellController(
     private val repo: WaxmoonRepository,
     private val scope: CoroutineScope,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
-    private val launchTimeoutMs: Long = 15_000L
+    private val launchTimeoutMs: Long = 15_000L,
+    private val postDispatchTimeoutMs: Long = 5_000L
 ) {
     private val _state = MutableStateFlow(ShellUiState())
     val state: StateFlow<ShellUiState> = _state.asStateFlow()
@@ -282,7 +284,14 @@ class ShellController(
                         _state.update { it.copy(launchingApp = null) }
                         _messages.tryEmit("Launch failed: ${result.exceptionOrNull()?.message}")
                     }
-                    // On success, keep launchingApp visible until onHostStopped() fires when the guest takes focus.
+                    else -> {
+                        // Keep launchingApp visible until onHostStopped() fires, with a bounded fallback.
+                        delay(postDispatchTimeoutMs)
+                        if (_state.value.launchingApp == app) {
+                            _state.update { it.copy(launchingApp = null) }
+                            _messages.tryEmit("${app.label} did not open — try Stop then Launch")
+                        }
+                    }
                 }
             } catch (ce: CancellationException) {
                 _state.update { it.copy(launchingApp = null) }
@@ -292,6 +301,8 @@ class ShellController(
     }
 
     fun onHostStopped() {
+        launchJob?.cancel()
+        launchJob = null
         if (_state.value.launchingApp != null) {
             _state.update { it.copy(launchingApp = null) }
         }

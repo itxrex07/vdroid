@@ -1,17 +1,24 @@
 package com.ark.vdroid.waxmoon.engine
 
 import android.annotation.SuppressLint
+import android.app.Activity
 import android.app.Application
 import android.content.AttributionSource
 import android.content.Context
 import android.content.ContextWrapper
 import android.database.sqlite.SQLiteDatabase
+import android.graphics.Color
 import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.Process
+import android.view.View
+import android.view.WindowManager
 import java.io.File
 import java.io.RandomAccessFile
+import java.util.Collections
+import java.util.IdentityHashMap
 
 /**
  * Deep `:proxy.*` guest compatibility module.
@@ -22,6 +29,8 @@ object ProxyGuestCompat {
     private const val TAG = "ProxyGuestCompat"
     private const val HOST_APP_CLASS = "com.ark.vdroid.waxmoon.WaxmoonApplication"
     private val ANDROID_ID_REGEX = Regex("androidId\" value=\"(\\d+)\"")
+    private val hookedApps: MutableSet<Application> =
+        Collections.synchronizedSet(Collections.newSetFromMap(IdentityHashMap()))
 
     fun onProxyAttachBase(context: Context, engineLoader: ClassLoader?) {
         GmsSignatureSpoof.captureHostSignatures(context)
@@ -103,6 +112,10 @@ object ProxyGuestCompat {
                 GmsSignatureSpoof.installIfProxy(app)
                 alignContextIdentity(app, hostPackageName)
                 initOkHttpAndStartup(app)
+                installEdgeToEdgeHook(app)
+            }
+            if (foundGuest) {
+                applyEdgeToEdgeToExistingActivities(atCls, at)
             }
             foundGuest
         }.getOrDefault(false)
@@ -155,6 +168,72 @@ object ProxyGuestCompat {
         }.getOrDefault(false)
         if (okHttpInited || platformInited) {
             PersistentLog.i(TAG, "Startup shim for ${app.packageName}: okHttp=$okHttpInited platform=$platformInited")
+        }
+    }
+
+    private fun installEdgeToEdgeHook(app: Application) {
+        if (!hookedApps.add(app)) return
+        app.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
+            override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {
+                applyEdgeToEdge(activity)
+            }
+
+            override fun onActivityPostCreated(activity: Activity, savedInstanceState: Bundle?) {
+                applyEdgeToEdge(activity)
+            }
+
+            override fun onActivityStarted(activity: Activity) {}
+            override fun onActivityResumed(activity: Activity) {}
+            override fun onActivityPaused(activity: Activity) {}
+            override fun onActivityStopped(activity: Activity) {}
+            override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) {}
+            override fun onActivityDestroyed(activity: Activity) {}
+        })
+    }
+
+    @SuppressLint("PrivateApi")
+    private fun applyEdgeToEdgeToExistingActivities(atCls: Class<*>, at: Any) {
+        runCatching {
+            val mActivitiesField = atCls.getDeclaredField("mActivities").apply { isAccessible = true }
+            val records = (mActivitiesField.get(at) as? Map<*, *>)?.values ?: return
+            for (record in records) {
+                if (record == null) continue
+                val actField = record.javaClass.getDeclaredField("activity").apply { isAccessible = true }
+                val activity = actField.get(record) as? Activity ?: continue
+                if (activity.application?.javaClass?.name != HOST_APP_CLASS) {
+                    applyEdgeToEdge(activity)
+                }
+            }
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun applyEdgeToEdge(activity: Activity) {
+        runCatching {
+            val window = activity.window ?: return
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                window.setDecorFitsSystemWindows(false)
+            } else {
+                window.decorView.systemUiVisibility = (
+                    window.decorView.systemUiVisibility
+                        or View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                        or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                        or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                    )
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                window.attributes = window.attributes.apply {
+                    layoutInDisplayCutoutMode =
+                        WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                }
+            }
+            window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
+            window.statusBarColor = Color.TRANSPARENT
+            window.navigationBarColor = Color.TRANSPARENT
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                window.isStatusBarContrastEnforced = false
+                window.isNavigationBarContrastEnforced = false
+            }
         }
     }
 }
