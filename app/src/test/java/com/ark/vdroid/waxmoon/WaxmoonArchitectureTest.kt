@@ -488,4 +488,89 @@ class WaxmoonArchitectureTest {
         assertEquals("389102938471", ProxyGuestCompat.parseCheckinAndroidId(xml))
         assertNull(ProxyGuestCompat.parseCheckinAndroidId(File(tempFolder.root, "missing.xml")))
     }
+
+    @Test
+    fun shellController_launchApp_staysVisibleUntilHostStopped() = runBlocking {
+        val engine = FakeVirtualEngine().apply {
+            installed += WaxmoonRepository.GMS_PACKAGES
+        }
+        val repo = WaxmoonRepository(engine, FakeHostPackageSource(tempFolder.root))
+        val controller = ShellController(
+            repo,
+            CoroutineScope(Dispatchers.Unconfined),
+            Dispatchers.Unconfined
+        )
+        val app = AppEntry("com.example.app", "Example", null)
+
+        controller.launchApp(app) {}
+        assertEquals(app, controller.state.value.launchingApp)
+
+        controller.onHostStopped()
+        assertNull(controller.state.value.launchingApp)
+    }
+
+    @Test
+    fun shellController_launchApp_timesOutAndEmitsMessage() = runBlocking {
+        val slowEngine = object : VirtualEngine by FakeVirtualEngine() {
+            override fun startAdmin(): Boolean = true
+            override fun listInstalledPackages(userId: Int): Set<String> = WaxmoonRepository.GMS_PACKAGES.toSet()
+            override fun getLaunchIntent(guestPackage: String, userId: Int): Intent = Intent("android.intent.action.MAIN")
+            override suspend fun launchIntent(
+                launchIntent: Intent,
+                userId: Int,
+                launchAssist: (suspend (Intent) -> Unit)?
+            ): Int {
+                kotlinx.coroutines.delay(500L)
+                return 0
+            }
+        }
+        val repo = WaxmoonRepository(slowEngine, FakeHostPackageSource(tempFolder.root), ioDispatcher = Dispatchers.Unconfined)
+        val controller = ShellController(
+            repo = repo,
+            scope = this,
+            ioDispatcher = Dispatchers.Unconfined,
+            launchTimeoutMs = 50L
+        )
+        val msgs = mutableListOf<String>()
+        val job = launch(Dispatchers.Unconfined) {
+            controller.messages.collect { msgs += it }
+        }
+        try {
+            controller.launchApp(AppEntry("com.example.slow", "SlowApp", null)) {}
+            kotlinx.coroutines.delay(150L)
+            assertNull(controller.state.value.launchingApp)
+            assertTrue(msgs.any { it.contains("Launch timed out for SlowApp") })
+        } finally {
+            job.cancel()
+        }
+    }
+
+    @Test
+    fun shellController_cancelLaunch_clearsLaunchingState() = runBlocking {
+        val slowEngine = object : VirtualEngine by FakeVirtualEngine() {
+            override fun startAdmin(): Boolean = true
+            override fun listInstalledPackages(userId: Int): Set<String> = WaxmoonRepository.GMS_PACKAGES.toSet()
+            override fun getLaunchIntent(guestPackage: String, userId: Int): Intent = Intent("android.intent.action.MAIN")
+            override suspend fun launchIntent(
+                launchIntent: Intent,
+                userId: Int,
+                launchAssist: (suspend (Intent) -> Unit)?
+            ): Int {
+                kotlinx.coroutines.delay(5_000L)
+                return 0
+            }
+        }
+        val repo = WaxmoonRepository(slowEngine, FakeHostPackageSource(tempFolder.root), ioDispatcher = Dispatchers.Unconfined)
+        val controller = ShellController(
+            repo = repo,
+            scope = CoroutineScope(Dispatchers.Unconfined),
+            ioDispatcher = Dispatchers.Unconfined
+        )
+
+        controller.launchApp(AppEntry("com.example.slow", "SlowApp", null)) {}
+        assertEquals("com.example.slow", controller.state.value.launchingApp?.packageName)
+
+        controller.cancelLaunch()
+        assertNull(controller.state.value.launchingApp)
+    }
 }

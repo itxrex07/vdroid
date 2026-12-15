@@ -5,6 +5,7 @@
 
     <style name="Theme.Vdroidwaxmoon.GuestSplash" parent="Theme.Vdroidwaxmoon">
         <item name="android:windowDisablePreview">true</item>
+        <item name="android:windowAnimationStyle">@null</item>
         <item name="android:windowBackground">@drawable/bg_guest_splash</item>
     </style>
 

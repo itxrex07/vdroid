@@ -4,9 +4,11 @@ import android.content.Intent
 import com.ark.vdroid.waxmoon.engine.AppEntry
 import com.ark.vdroid.waxmoon.engine.MicroGStatus
 import com.ark.vdroid.waxmoon.engine.WaxmoonRepository
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -18,6 +20,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 data class ShellUiState(
     val engineReady: Boolean = false,
@@ -37,7 +40,8 @@ data class ShellUiState(
 class ShellController(
     private val repo: WaxmoonRepository,
     private val scope: CoroutineScope,
-    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val launchTimeoutMs: Long = 15_000L
 ) {
     private val _state = MutableStateFlow(ShellUiState())
     val state: StateFlow<ShellUiState> = _state.asStateFlow()
@@ -47,6 +51,7 @@ class ShellController(
 
     private val stateOpMutex = Mutex()
     private var initialized = false
+    private var launchJob: Job? = null
 
     suspend fun initialize(
         autoClone: String? = null,
@@ -262,20 +267,40 @@ class ShellController(
 
     fun launchApp(app: AppEntry, launchAssist: suspend (Intent) -> Unit) {
         if (_state.value.launchingApp != null) return
-        scope.launch {
+        launchJob = scope.launch {
             _state.update { it.copy(launchingApp = app) }
             try {
-                repo.launchApp(app.packageName, launchAssist = launchAssist)
-                    .onSuccess { slot ->
-                        _messages.tryEmit("Launched ${app.label} in slot :proxy.p$slot")
+                val result = withTimeoutOrNull(launchTimeoutMs) {
+                    repo.launchApp(app.packageName, launchAssist = launchAssist)
+                }
+                when {
+                    result == null -> {
+                        _state.update { it.copy(launchingApp = null) }
+                        _messages.tryEmit("Launch timed out for ${app.label}")
                     }
-                    .onFailure { err ->
-                        _messages.tryEmit("Launch failed: ${err.message}")
+                    result.isFailure -> {
+                        _state.update { it.copy(launchingApp = null) }
+                        _messages.tryEmit("Launch failed: ${result.exceptionOrNull()?.message}")
                     }
-            } finally {
+                    // On success, keep launchingApp visible until onHostStopped() fires when the guest takes focus.
+                }
+            } catch (ce: CancellationException) {
                 _state.update { it.copy(launchingApp = null) }
+                throw ce
             }
         }
+    }
+
+    fun onHostStopped() {
+        if (_state.value.launchingApp != null) {
+            _state.update { it.copy(launchingApp = null) }
+        }
+    }
+
+    fun cancelLaunch() {
+        launchJob?.cancel()
+        launchJob = null
+        _state.update { it.copy(launchingApp = null) }
     }
 
     fun forceStop(app: AppEntry) {
