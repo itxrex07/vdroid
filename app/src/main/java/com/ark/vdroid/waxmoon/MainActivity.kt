@@ -1,5 +1,6 @@
 package com.ark.vdroid.waxmoon
 
+import android.app.Application
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -12,6 +13,9 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -28,6 +32,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -40,11 +45,14 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -52,7 +60,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -62,7 +69,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.ark.vdroid.waxmoon.engine.AppEntry
-import com.ark.vdroid.waxmoon.engine.MicroGManager
 import com.ark.vdroid.waxmoon.engine.MicroGStatus
 import com.ark.vdroid.waxmoon.engine.WaxmoonRepository
 import com.ark.vdroid.waxmoon.ui.theme.VdroidwaxmoonTheme
@@ -70,16 +76,47 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+class ShellViewModel(application: Application) : AndroidViewModel(application) {
+    val controller = ShellController(
+        repo = WaxmoonRepository.getInstance(application),
+        scope = viewModelScope
+    )
+}
+
 class MainActivity : ComponentActivity() {
+    private val viewModel by viewModels<ShellViewModel>()
+    private var intentLaunchSeq by mutableStateOf(0)
+    private var autoCloneExtra by mutableStateOf<String?>(null)
+    private var autoLaunchExtra by mutableStateOf<String?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        val autoClone = intent?.getStringExtra("clone_pkg")
-        val autoLaunch = intent?.getStringExtra("launch_pkg")
+        if (savedInstanceState == null) {
+            autoCloneExtra = intent?.getStringExtra("clone_pkg")
+            autoLaunchExtra = intent?.getStringExtra("launch_pkg")
+        }
         setContent {
             VdroidwaxmoonTheme {
-                WaxmoonShellScreen(autoClone = autoClone, autoLaunch = autoLaunch)
+                WaxmoonShellScreen(
+                    viewModel = viewModel,
+                    autoClone = autoCloneExtra,
+                    autoLaunch = autoLaunchExtra,
+                    intentSeq = intentLaunchSeq
+                )
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val clone = intent.getStringExtra("clone_pkg")
+        val launch = intent.getStringExtra("launch_pkg")
+        if (!clone.isNullOrBlank() || !launch.isNullOrBlank()) {
+            autoCloneExtra = clone
+            autoLaunchExtra = launch
+            intentLaunchSeq++
         }
     }
 }
@@ -96,32 +133,39 @@ private object IconBitmapCache {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun WaxmoonShellScreen(autoClone: String? = null, autoLaunch: String? = null) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
+fun WaxmoonShellScreen(
+    viewModel: ShellViewModel,
+    autoClone: String? = null,
+    autoLaunch: String? = null,
+    intentSeq: Int = 0
+) {
+    val controller = viewModel.controller
     val snackbarHostState = remember { SnackbarHostState() }
-
-    val controller = remember(context) {
-        ShellController(
-            repo = WaxmoonRepository.getInstance(context),
-            microG = MicroGManager.create(context),
-            scope = scope
-        )
-    }
     val uiState by controller.state.collectAsState()
 
-    var assistWaiter by remember { mutableStateOf<CompletableDeferred<Unit>?>(null) }
+    val assistWaiter = remember {
+        object {
+            var current: CompletableDeferred<Unit>? = null
+        }
+    }
     val assistLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) {
-        assistWaiter?.complete(Unit)
-        assistWaiter = null
+        assistWaiter.current?.complete(Unit)
+        assistWaiter.current = null
     }
     val launchAssist: suspend (Intent) -> Unit = { assistIntent ->
+        assistWaiter.current?.cancel()
         val deferred = CompletableDeferred<Unit>()
-        assistWaiter = deferred
-        assistLauncher.launch(assistIntent)
-        deferred.await()
+        assistWaiter.current = deferred
+        try {
+            assistLauncher.launch(assistIntent)
+            deferred.await()
+        } finally {
+            if (assistWaiter.current === deferred) {
+                assistWaiter.current = null
+            }
+        }
     }
 
     LaunchedEffect(controller) {
@@ -130,8 +174,12 @@ fun WaxmoonShellScreen(autoClone: String? = null, autoLaunch: String? = null) {
         }
     }
 
-    LaunchedEffect(controller) {
-        controller.initialize(autoClone, autoLaunch, launchAssist)
+    LaunchedEffect(controller, intentSeq) {
+        if (intentSeq == 0) {
+            controller.initialize(autoClone, autoLaunch, launchAssist)
+        } else {
+            controller.handleIntentExtras(autoClone, autoLaunch, launchAssist)
+        }
     }
 
     Scaffold(
@@ -167,40 +215,40 @@ fun WaxmoonShellScreen(autoClone: String? = null, autoLaunch: String? = null) {
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            when {
-                uiState.loading -> {
-                    CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
-                }
-                uiState.clonedApps.isEmpty() -> {
-                    Column(
-                        modifier = Modifier
-                            .align(Alignment.Center)
-                            .padding(24.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Text("No cloned apps yet", style = MaterialTheme.typography.titleMedium)
-                        Spacer(Modifier.height(8.dp))
-                        Text(
-                            "Tap + to clone an installed app into Waxmoon.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+            if (uiState.loading) {
+                CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
+            } else {
+                LazyColumn(
+                    contentPadding = PaddingValues(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    item(key = "__microg_card__") {
+                        MicroGCard(
+                            status = uiState.microGStatus,
+                            progress = uiState.microGProgress,
+                            onInstallMicroG = { controller.installMicroG() },
+                            onGoogleLogin = { controller.launchGoogleLogin(launchAssist) },
+                            onOpenSettings = { controller.launchMicroGSettings(launchAssist) }
                         )
                     }
-                }
-                else -> {
-                    LazyColumn(
-                        contentPadding = PaddingValues(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        item(key = "__microg_card__") {
-                            MicroGCard(
-                                status = uiState.microGStatus,
-                                progress = uiState.microGProgress,
-                                onInstallMicroG = { controller.installMicroG() },
-                                onGoogleLogin = { controller.launchGoogleLogin(launchAssist) },
-                                onOpenSettings = { controller.launchMicroGSettings(launchAssist) }
-                            )
+                    if (uiState.clonedApps.isEmpty()) {
+                        item(key = "__empty_state__") {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 32.dp, horizontal = 24.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Text("No cloned apps yet", style = MaterialTheme.typography.titleMedium)
+                                Spacer(Modifier.height(8.dp))
+                                Text(
+                                    "Tap + to clone an installed app into Waxmoon.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
+                    } else {
                         items(uiState.clonedApps, key = { it.packageName }) { app ->
                             ClonedAppCard(
                                 app = app,
@@ -232,7 +280,11 @@ fun WaxmoonShellScreen(autoClone: String? = null, autoLaunch: String? = null) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun LaunchingBottomSheet(app: AppEntry) {
-    ModalBottomSheet(onDismissRequest = {}) {
+    val sheetState = rememberModalBottomSheetState(
+        skipPartiallyExpanded = true,
+        confirmValueChange = { it != SheetValue.Hidden }
+    )
+    ModalBottomSheet(onDismissRequest = {}, sheetState = sheetState) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -360,14 +412,23 @@ private fun AppPickerDialog(
 
 @Composable
 private fun AppIcon(packageName: String, drawable: Drawable?, modifier: Modifier = Modifier) {
+    val context = LocalContext.current
     val imageBitmap by produceState<ImageBitmap?>(
         initialValue = IconBitmapCache.get(packageName),
         key1 = packageName,
         key2 = drawable
     ) {
-        if (value != null || drawable == null) return@produceState
+        val cached = IconBitmapCache.get(packageName)
+        if (cached != null) {
+            value = cached
+            return@produceState
+        }
+        value = null
+        val resolvedDrawable = drawable ?: withContext(Dispatchers.IO) {
+            runCatching { context.packageManager.getApplicationIcon(packageName) }.getOrNull()
+        } ?: return@produceState
         val rasterized = withContext(Dispatchers.Default) {
-            rasterizeDrawable(drawable, maxSizePx = 128).asImageBitmap()
+            rasterizeDrawable(resolvedDrawable, maxSizePx = 128).asImageBitmap()
         }
         IconBitmapCache.put(packageName, rasterized)
         value = rasterized
@@ -381,7 +442,14 @@ private fun AppIcon(packageName: String, drawable: Drawable?, modifier: Modifier
 
 private fun rasterizeDrawable(drawable: Drawable, maxSizePx: Int): Bitmap {
     if (drawable is BitmapDrawable && drawable.bitmap != null) {
-        return drawable.bitmap
+        val bmp = drawable.bitmap
+        if (bmp.width <= maxSizePx && bmp.height <= maxSizePx) {
+            return bmp
+        }
+        val scale = minOf(maxSizePx.toFloat() / bmp.width, maxSizePx.toFloat() / bmp.height)
+        val w = (bmp.width * scale).toInt().coerceAtLeast(1)
+        val h = (bmp.height * scale).toInt().coerceAtLeast(1)
+        return Bitmap.createScaledBitmap(bmp, w, h, true)
     }
     val w = drawable.intrinsicWidth.coerceIn(1, maxSizePx)
     val h = drawable.intrinsicHeight.coerceIn(1, maxSizePx)

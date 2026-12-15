@@ -7,17 +7,19 @@ import android.net.Uri
 import android.os.Bundle
 import com.ark.vdroid.waxmoon.engine.DexWaxmoonEngine
 import com.ark.vdroid.waxmoon.engine.EngineProviderRole
+import com.ark.vdroid.waxmoon.engine.VirtualEngine
 
 open class OpcodeProvider(
-    private val role: EngineProviderRole
+    private val role: EngineProviderRole,
+    private val engine: VirtualEngine = DexWaxmoonEngine
 ) : ContentProvider() {
     override fun onCreate(): Boolean {
-        DexWaxmoonEngine.onProviderCreate(role, context)
+        engine.onProviderCreate(role, context)
         return true
     }
 
     override fun call(method: String, arg: String?, extras: Bundle?): Bundle? {
-        return DexWaxmoonEngine.callProvider(role, method, arg, extras)
+        return engine.callProvider(role, method, arg, extras)
     }
 
     override fun query(

@@ -2,9 +2,9 @@ package com.ark.vdroid.waxmoon
 
 import android.content.Intent
 import com.ark.vdroid.waxmoon.engine.AppEntry
-import com.ark.vdroid.waxmoon.engine.MicroGManager
 import com.ark.vdroid.waxmoon.engine.MicroGStatus
 import com.ark.vdroid.waxmoon.engine.WaxmoonRepository
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -15,6 +15,8 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 data class ShellUiState(
@@ -34,9 +36,8 @@ data class ShellUiState(
  */
 class ShellController(
     private val repo: WaxmoonRepository,
-    private val microG: MicroGManager,
     private val scope: CoroutineScope,
-    private val ioDispatcher: kotlinx.coroutines.CoroutineDispatcher = Dispatchers.IO
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
 ) {
     private val _state = MutableStateFlow(ShellUiState())
     val state: StateFlow<ShellUiState> = _state.asStateFlow()
@@ -44,54 +45,80 @@ class ShellController(
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 16)
     val messages: SharedFlow<String> = _messages.asSharedFlow()
 
+    private val stateOpMutex = Mutex()
+    private var initialized = false
+
     suspend fun initialize(
         autoClone: String? = null,
         autoLaunch: String? = null,
         launchAssist: (suspend (Intent) -> Unit)? = null
     ) {
-        refreshClonedSync()
-        if (!autoClone.isNullOrBlank()) {
-            withContext(ioDispatcher) {
-                repo.cloneApp(autoClone)
+        val shouldInit = stateOpMutex.withLock {
+            if (initialized) {
+                false
+            } else {
+                initialized = true
+                refreshClonedLocked()
+                true
             }
-            refreshClonedSync()
+        }
+        if (shouldInit) {
+            handleIntentExtras(autoClone, autoLaunch, launchAssist)
+        }
+    }
+
+    suspend fun handleIntentExtras(
+        autoClone: String? = null,
+        autoLaunch: String? = null,
+        launchAssist: (suspend (Intent) -> Unit)? = null
+    ) {
+        if (!autoClone.isNullOrBlank()) {
+            stateOpMutex.withLock {
+                val cloneRes = withContext(ioDispatcher) {
+                    runCatching { repo.cloneApp(autoClone) }
+                }
+                cloneRes.onSuccess { res ->
+                    if (!res.success) _messages.tryEmit("Clone failed (${res.code}): ${res.message}")
+                }.onFailure { err ->
+                    _messages.tryEmit("Clone failed: ${err.message}")
+                }
+                refreshClonedLocked()
+            }
         }
         if (!autoLaunch.isNullOrBlank()) {
             when (autoLaunch) {
                 "install_microg" -> installMicroGSync()
-                "install_playstore" -> {
-                    val res = microG.installHostPlayStore { msg ->
-                        _state.update { it.copy(microGProgress = msg) }
-                    }
-                    val updatedStatus = withContext(ioDispatcher) { microG.getStatus() }
-                    _state.update { it.copy(microGProgress = null, microGStatus = updatedStatus) }
-                    res.onFailure { err -> _messages.tryEmit("Play Store failed: ${err.message}") }
-                }
-                "microg_login" -> repo.launchIntent(
-                    MicroGManager.googleLoginIntent(),
+                "install_playstore" -> installHostPlayStoreSync()
+                "microg_login" -> launchEngineIntentSync(
+                    WaxmoonRepository.googleLoginIntent(),
                     "microG Login",
-                    launchAssist = launchAssist
+                    "Login launch failed",
+                    launchAssist
                 )
-                "microg_settings" -> repo.launchIntent(
-                    MicroGManager.settingsIntent(),
+                "microg_settings" -> launchEngineIntentSync(
+                    WaxmoonRepository.microGSettingsIntent(),
                     "microG Settings",
-                    launchAssist = launchAssist
+                    "Settings launch failed",
+                    launchAssist
                 )
                 else -> repo.launchApp(autoLaunch, launchAssist = launchAssist)
+                    .onFailure { err -> _messages.tryEmit("Launch failed: ${err.message}") }
             }
         }
     }
 
     fun refreshCloned() {
-        scope.launch { refreshClonedSync() }
+        scope.launch {
+            stateOpMutex.withLock { refreshClonedLocked() }
+        }
     }
 
-    private suspend fun refreshClonedSync() {
+    private suspend fun refreshClonedLocked() {
         _state.update { it.copy(loading = true) }
         val result = withContext(ioDispatcher) {
             runCatching {
                 val ok = repo.ensureAdminReady()
-                val status = microG.getStatus()
+                val status = repo.getMicroGStatus()
                 val cloned = repo.listClonedApps()
                 Triple(ok, status, cloned)
             }
@@ -113,10 +140,14 @@ class ShellController(
 
     fun openPicker() {
         scope.launch {
-            val apps = withContext(ioDispatcher) {
-                repo.listInstallableApps()
+            val result = withContext(ioDispatcher) {
+                runCatching { repo.listInstallableApps() }
             }
-            _state.update { it.copy(installableApps = apps, showPicker = true) }
+            result.onSuccess { apps ->
+                _state.update { it.copy(installableApps = apps, showPicker = true) }
+            }.onFailure { err ->
+                _messages.tryEmit("Failed to list apps: ${err.message}")
+            }
         }
     }
 
@@ -127,60 +158,110 @@ class ShellController(
     fun cloneApp(app: AppEntry) {
         dismissPicker()
         scope.launch {
-            _state.update { it.copy(loading = true) }
-            val res = withContext(ioDispatcher) {
-                repo.cloneApp(app.packageName)
+            stateOpMutex.withLock {
+                _state.update { it.copy(loading = true) }
+                val res = withContext(ioDispatcher) {
+                    runCatching { repo.cloneApp(app.packageName) }
+                }
+                res.onSuccess { cloneResult ->
+                    _messages.tryEmit(
+                        if (cloneResult.success) {
+                            "Cloned ${app.label}"
+                        } else {
+                            "Clone failed (${cloneResult.code}): ${cloneResult.message}"
+                        }
+                    )
+                }.onFailure { err ->
+                    _messages.tryEmit("Clone failed: ${err.message}")
+                }
+                refreshClonedLocked()
             }
-            _state.update { it.copy(loading = false) }
-            _messages.tryEmit(
-                if (res.success) "Cloned ${app.label}" else "Clone failed (${res.code}): ${res.message}"
-            )
-            refreshClonedSync()
         }
     }
 
-    fun installMicroG() {
-        scope.launch { installMicroGSync() }
+    fun installMicroG(forceDownload: Boolean = _state.value.microGStatus?.isMicroG == true) {
+        scope.launch { installMicroGSync(forceDownload) }
     }
 
-    private suspend fun installMicroGSync() {
-        val res = microG.installMicroG { msg ->
-            _state.update { it.copy(microGProgress = msg) }
+    private suspend fun installMicroGSync(forceDownload: Boolean = false) {
+        runMicroGAction(
+            failurePrefix = "microG failed",
+            successMessage = "microG installed for Google logins"
+        ) { onProgress ->
+            repo.installMicroG(forceDownload = forceDownload, onProgress = onProgress)
         }
-        val updatedStatus = withContext(ioDispatcher) { microG.getStatus() }
-        _state.update { it.copy(microGProgress = null, microGStatus = updatedStatus) }
-        res.onSuccess {
-            _messages.tryEmit("microG installed for Google logins")
-        }.onFailure { err ->
-            _messages.tryEmit("microG failed: ${err.message}")
+    }
+
+    private suspend fun installHostPlayStoreSync() {
+        runMicroGAction(
+            failurePrefix = "Play Store failed",
+            successMessage = null
+        ) { onProgress ->
+            repo.installHostPlayStore(onProgress = onProgress)
+        }
+    }
+
+    private suspend fun runMicroGAction(
+        failurePrefix: String,
+        successMessage: String?,
+        action: suspend (onProgress: (String) -> Unit) -> Result<Unit>
+    ) {
+        stateOpMutex.withLock {
+            val res = action { msg ->
+                _state.update { it.copy(microGProgress = msg) }
+            }
+            val updatedStatus = withContext(ioDispatcher) {
+                runCatching { repo.getMicroGStatus() }.getOrNull()
+            }
+            _state.update { state ->
+                state.copy(
+                    microGProgress = null,
+                    microGStatus = updatedStatus ?: state.microGStatus
+                )
+            }
+            res.onSuccess {
+                if (successMessage != null) _messages.tryEmit(successMessage)
+            }.onFailure { err ->
+                _messages.tryEmit("$failurePrefix: ${err.message}")
+            }
         }
     }
 
     fun launchGoogleLogin(launchAssist: suspend (Intent) -> Unit) {
         scope.launch {
-            repo.launchIntent(
-                MicroGManager.googleLoginIntent(),
+            launchEngineIntentSync(
+                WaxmoonRepository.googleLoginIntent(),
                 "microG Login",
-                launchAssist = launchAssist
-            ).onFailure { err ->
-                _messages.tryEmit("Login launch failed: ${err.message}")
-            }
+                "Login launch failed",
+                launchAssist
+            )
         }
     }
 
     fun launchMicroGSettings(launchAssist: suspend (Intent) -> Unit) {
         scope.launch {
-            repo.launchIntent(
-                MicroGManager.settingsIntent(),
+            launchEngineIntentSync(
+                WaxmoonRepository.microGSettingsIntent(),
                 "microG Settings",
-                launchAssist = launchAssist
-            ).onFailure { err ->
-                _messages.tryEmit("Settings launch failed: ${err.message}")
-            }
+                "Settings launch failed",
+                launchAssist
+            )
+        }
+    }
+
+    private suspend fun launchEngineIntentSync(
+        intent: Intent,
+        label: String,
+        errorPrefix: String,
+        launchAssist: (suspend (Intent) -> Unit)?
+    ) {
+        repo.launchIntent(intent, label, launchAssist = launchAssist).onFailure { err ->
+            _messages.tryEmit("$errorPrefix: ${err.message}")
         }
     }
 
     fun launchApp(app: AppEntry, launchAssist: suspend (Intent) -> Unit) {
+        if (_state.value.launchingApp != null) return
         scope.launch {
             _state.update { it.copy(launchingApp = app) }
             try {
@@ -199,22 +280,27 @@ class ShellController(
 
     fun forceStop(app: AppEntry) {
         scope.launch {
-            withContext(ioDispatcher) { repo.forceStop(app.packageName) }
-            _messages.tryEmit("Stopped ${app.label}")
+            val res = withContext(ioDispatcher) { runCatching { repo.forceStop(app.packageName) } }
+            res.onSuccess { _messages.tryEmit("Stopped ${app.label}") }
+                .onFailure { err -> _messages.tryEmit("Stop failed: ${err.message}") }
         }
     }
 
     fun clearData(app: AppEntry) {
         scope.launch {
-            withContext(ioDispatcher) { repo.clearData(app.packageName) }
-            _messages.tryEmit("Cleared data for ${app.label}")
+            val res = withContext(ioDispatcher) { runCatching { repo.clearData(app.packageName) } }
+            res.onSuccess { _messages.tryEmit("Cleared data for ${app.label}") }
+                .onFailure { err -> _messages.tryEmit("Clear data failed: ${err.message}") }
         }
     }
 
     fun uninstallApp(app: AppEntry) {
         scope.launch {
-            withContext(ioDispatcher) { repo.uninstallApp(app.packageName) }
-            refreshClonedSync()
+            stateOpMutex.withLock {
+                val res = withContext(ioDispatcher) { runCatching { repo.uninstallApp(app.packageName) } }
+                res.onFailure { err -> _messages.tryEmit("Remove failed: ${err.message}") }
+                refreshClonedLocked()
+            }
         }
     }
 }

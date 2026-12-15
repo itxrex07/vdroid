@@ -3,12 +3,15 @@ package org.waxmoon.play.proxy
 import android.os.Bundle
 import com.ark.vdroid.waxmoon.engine.DexWaxmoonEngine
 import com.ark.vdroid.waxmoon.engine.EngineProviderRole
+import com.ark.vdroid.waxmoon.engine.VirtualEngine
 
-open class ProxyProvider : ProxyFileProvider() {
+open class ProxyProvider(
+    private val engine: VirtualEngine = DexWaxmoonEngine
+) : ProxyFileProvider(rewriteUri = engine::rewriteProxyUri) {
     override fun onCreate(): Boolean = true
 
     override fun call(method: String, arg: String?, extras: Bundle?): Bundle? {
-        return DexWaxmoonEngine.callProvider(EngineProviderRole.PROXY, method, arg, extras)
+        return engine.callProvider(EngineProviderRole.PROXY, method, arg, extras)
     }
 
     class P0 : ProxyProvider()

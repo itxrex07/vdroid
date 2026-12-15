@@ -1,25 +1,22 @@
 package com.ark.vdroid.waxmoon.engine
 
 import android.app.Activity
-import android.database.sqlite.SQLiteDatabase
+import android.app.Application
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.os.Build
 import android.os.Bundle
-import android.util.Log
-import dalvik.system.DexClassLoader
+import android.os.IBinder
+import android.os.Parcel
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import java.io.BufferedOutputStream
-import java.io.File
-import java.io.FileOutputStream
-import java.io.RandomAccessFile
 import java.lang.reflect.InvocationHandler
+import java.lang.reflect.InvocationTargetException
 import java.lang.reflect.Method
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
-import java.util.zip.ZipFile
 import kotlin.coroutines.resume
 
 /**
@@ -27,8 +24,6 @@ import kotlin.coroutines.resume
  */
 object DexWaxmoonEngine : VirtualEngine {
     private const val TAG = "DexWaxmoonEngine"
-    private const val RESOURCE_DIR = "rootfs/vendor/resource"
-    private const val IO_BUFFER_SIZE = 64 * 1024
 
     private const val OP_ATTACH_BASE = 6
     private const val OP_APP_CREATE = 7
@@ -57,6 +52,13 @@ object DexWaxmoonEngine : VirtualEngine {
     private const val INSTALL_FLAG_CLONE = 1
     private const val INSTALL_FLAG_REPLACE = 5
 
+    private class ProcessReservation(
+        val slavePackage: String,
+        val pidIndex: Int,
+        val startSeq: Int,
+        val ipcReq: IBinder?
+    )
+
     @Volatile
     private var execMethod: Method? = null
 
@@ -70,48 +72,22 @@ object DexWaxmoonEngine : VirtualEngine {
     private var ioHookLoaded = false
 
     @Volatile
-    private var hostPkgName: String = ""
+    private var appContext: Context? = null
 
     @Volatile
-    private var engineLoader: DexClassLoader? = null
+    private var hostPkgName: String = ""
 
     override fun attachBase(context: Context) {
         if (baseAttached && execMethod != null) return
         synchronized(this) {
             if (baseAttached && execMethod != null) return
-            val baseDir = File(context.filesDir.parentFile, RESOURCE_DIR)
-            baseDir.mkdirs()
-            val lockFile = File(baseDir, ".extract.lock")
-            val slotDir = File(baseDir, "i0")
-            val extJar = File(slotDir, "ext.jar")
-            val engineJar = File(slotDir, "engine.jar")
-            val readyMarker = File(slotDir, ".ready")
-            val targetAbi = resolvePrimaryAbi()
+            val ctx = context.applicationContext ?: context
+            appContext = ctx
+            hostPkgName = context.packageName
 
-            RandomAccessFile(lockFile, "rw").use { raf ->
-                raf.channel.lock().use {
-                    if (!readyMarker.exists() || !extJar.exists() || !engineJar.exists()) {
-                        slotDir.deleteRecursively()
-                        slotDir.mkdirs()
-                        decryptAsset(context, "ext-crypt", extJar)
-                        decryptAsset(context, "engine-crypt", engineJar)
-                        extractLibs(engineJar, slotDir, targetAbi)
-                        readyMarker.createNewFile()
-                    }
-                }
-            }
-
-            extJar.setReadOnly()
-            engineJar.setReadOnly()
-
-            val bootLoader = findBootClassLoader()
-            val extLoader = DexClassLoader(extJar.path, slotDir.path, null, bootLoader)
-            val nativeLibPath = resolveNativeLibPath(File(slotDir, "lib"))
-            val engineLoader = DexClassLoader(engineJar.path, slotDir.path, nativeLibPath, extLoader)
-            this.engineLoader = engineLoader
-
-            val entryClass = engineLoader.loadClass("o.e.d")
-            val jClass = engineLoader.loadClass("o.e.j")
+            val loader = EngineBootstrap.loadEngineClassLoader(context)
+            val entryClass = loader.loadClass("o.e.d")
+            val jClass = loader.loadClass("o.e.j")
             val method = entryClass.getDeclaredMethod(
                 "exec",
                 Integer.TYPE,
@@ -119,17 +95,12 @@ object DexWaxmoonEngine : VirtualEngine {
             ).apply { isAccessible = true }
             execMethod = method
 
-            val procName = android.app.Application.getProcessName()
-            hostPkgName = context.packageName
-            if (procName.contains(":proxy.")) {
-                GmsSignatureSpoof.captureHostSignatures(context)
-                File(context.cacheDir, "profiles").mkdirs()
-            }
+            val procName = Application.getProcessName()
+            val isProxy = procName.contains(":proxy.")
 
             method.invoke(null, OP_ATTACH_BASE, arrayOf<Any>(context))
-            if (procName.contains(":proxy.")) {
-                seedVirtualAndroidId(context)
-
+            if (isProxy) {
+                ProxyGuestCompat.onProxyAttachBase(context, loader)
                 ensureIoHookLoaded()
                 val patched = nativeInit(jClass, context.packageName)
                 PersistentLog.i(TAG, "vdroid_io patched $patched GOT slots in $procName")
@@ -146,51 +117,11 @@ object DexWaxmoonEngine : VirtualEngine {
             val m = execMethod ?: return
             m.invoke(null, OP_APP_CREATE, emptyArray<Any>())
             appCreated = true
-            if (android.app.Application.getProcessName().contains(":proxy.")) {
-                GmsSignatureSpoof.installIfProxy()
-                scheduleGuestStartupFix(hostPkgName)
+            if (Application.getProcessName().contains(":proxy.")) {
+                ProxyGuestCompat.onProxyAppCreate(hostPkgName)
             }
             PersistentLog.i(TAG, "onAppCreate complete")
         }
-    }
-
-    private fun seedVirtualAndroidId(context: Context) {
-        val id = runCatching {
-            val file = File("/data/user/0/${context.packageName}/rootfs/data/user/0/com.google.android.gms/shared_prefs/checkin.xml")
-            Regex("androidId\" value=\"(\\d+)\"").find(file.readText())?.groupValues?.get(1)
-        }.getOrNull() ?: return
-        runCatching {
-            val cls = (engineLoader ?: return).loadClass("org.waxmoon.engine.sk0")
-            val inst = cls.getDeclaredField("f").get(null)
-            cls.getMethod("c", Integer.TYPE, Integer.TYPE, String::class.java, String::class.java)
-                .invoke(inst, 0, 1, "android_id", id)
-            PersistentLog.i(TAG, "Seeded virtual Settings.Secure android_id=$id")
-        }.onFailure { PersistentLog.w(TAG, "Seed virtual android_id failed", it) }
-        runCatching {
-            val dbFile = File("/data/user/0/${context.packageName}/rootfs/data/user/0/com.google.android.gms/databases/gservices.db")
-            dbFile.parentFile?.mkdirs()
-            SQLiteDatabase.openOrCreateDatabase(dbFile, null).use { db ->
-                db.execSQL("CREATE TABLE IF NOT EXISTS main (name TEXT PRIMARY KEY, value TEXT)")
-                db.execSQL("CREATE TABLE IF NOT EXISTS overrides (name TEXT PRIMARY KEY, value TEXT)")
-                db.execSQL("CREATE TABLE IF NOT EXISTS saved_system (name TEXT PRIMARY KEY, value TEXT)")
-                db.execSQL("CREATE TABLE IF NOT EXISTS saved_secure (name TEXT PRIMARY KEY, value TEXT)")
-                db.version = 3
-                db.execSQL("INSERT OR REPLACE INTO main(name, value) VALUES('android_id', ?)", arrayOf(id))
-            }
-            PersistentLog.i(TAG, "Seeded GServices android_id=$id")
-        }.onFailure { PersistentLog.w(TAG, "Seed GServices android_id failed", it) }
-    }
-
-    private fun scheduleGuestStartupFix(hostPkg: String) {
-        val handler = android.os.Handler(android.os.Looper.getMainLooper())
-        var attempts = 0
-        val runnable = object : Runnable {
-            override fun run() {
-                if (CompatQuirks.applyForGuestApplications(hostPkg) || ++attempts >= 25) return
-                handler.postDelayed(this, 200L)
-            }
-        }
-        handler.post(runnable)
     }
 
     override fun startAdmin(): Boolean {
@@ -239,24 +170,95 @@ object DexWaxmoonEngine : VirtualEngine {
         return exec(OP_LAUNCH_INTENT_FOR_PKG, guestPackage, userId) as? Intent
     }
 
-    override suspend fun reserveProcess(userId: Int, launchIntent: Intent): ProcessReservation? {
+    override suspend fun launchIntent(
+        launchIntent: Intent,
+        userId: Int,
+        launchAssist: (suspend (Intent) -> Unit)?
+    ): Int {
+        if (launchAssist != null) {
+            val reservation = withContext(Dispatchers.IO) {
+                reserveProcess(userId, launchIntent)
+            }
+            PersistentLog.i(
+                TAG,
+                "reserveProc(${launchIntent.component?.packageName}) slave=${reservation?.slavePackage} pidIndex=${reservation?.pidIndex} startSeq=${reservation?.startSeq}"
+            )
+            if (reservation != null &&
+                reservation.slavePackage.isNotEmpty() &&
+                reservation.pidIndex >= 0 &&
+                reservation.startSeq >= 0
+            ) {
+                withContext(Dispatchers.IO) {
+                    prewarmProxySlot(reservation.pidIndex)
+                }
+                val assistIntent = Intent()
+                    .setClassName(reservation.slavePackage, "org.waxmoon.play.proxy.AssistActivity\$P${reservation.pidIndex}")
+                    .putExtra("reserveProc", true)
+                launchAssist(assistIntent)
+                reservation.ipcReq?.let { ipcReq ->
+                    withContext(Dispatchers.IO) {
+                        transactIpcReq(ipcReq)
+                    }
+                }
+            }
+        }
+        return withContext(Dispatchers.IO) {
+            (exec(OP_LAUNCH_INTENT, launchIntent, null, userId) as? Int) ?: -1
+        }
+    }
+
+    override fun onProviderCreate(role: EngineProviderRole, context: Context?) {
+        val opcode = when (role) {
+            EngineProviderRole.ADMIN -> OP_ADMIN_PROVIDER_CREATE
+            EngineProviderRole.ASSIST -> OP_ASSIST_PROVIDER_CREATE
+            EngineProviderRole.TOOL -> OP_TOOL_PROVIDER_CREATE
+            EngineProviderRole.PROXY -> return
+        }
+        exec(opcode, context)
+    }
+
+    override fun callProvider(role: EngineProviderRole, method: String, arg: String?, extras: Bundle?): Bundle? {
+        val opcode = when (role) {
+            EngineProviderRole.ADMIN -> OP_ADMIN_PROVIDER_CALL
+            EngineProviderRole.ASSIST -> OP_ASSIST_PROVIDER_CALL
+            EngineProviderRole.TOOL -> OP_TOOL_PROVIDER_CALL
+            EngineProviderRole.PROXY -> OP_PROXY_CALL
+        }
+        return exec(opcode, method, arg, extras) as? Bundle
+    }
+
+    override fun rewriteProxyUri(uri: Uri): Uri? = exec(OP_REWRITE_URI, uri) as? Uri
+
+    override fun onAssistCreate(activity: Activity) {
+        exec(OP_ASSIST_CREATE, activity)
+    }
+
+    override fun onAssistSlotCreate(activity: Activity) {
+        exec(OP_ASSIST_SLOT_CREATE, activity)
+    }
+
+    private suspend fun reserveProcess(userId: Int, launchIntent: Intent): ProcessReservation? {
         return withTimeoutOrNull(5000L) {
             suspendCancellableCoroutine { cont ->
                 val cb = InvocationHandler { _, _, args ->
                     val status = args?.getOrNull(0) as? Int
-                    if (status == 0 && cont.isActive) {
-                        val bundle = args.getOrNull(1) as? Bundle
-                        val reservation = if (bundle != null) {
-                            ProcessReservation(
-                                slavePackage = bundle.getString("slave").orEmpty(),
-                                pidIndex = bundle.getInt("pidIndex", -1),
-                                startSeq = bundle.getInt("startSeq", -1),
-                                ipcReq = bundle.getBinder("ipcReq")
-                            )
+                    if (cont.isActive) {
+                        if (status == 0) {
+                            val bundle = args.getOrNull(1) as? Bundle
+                            val reservation = if (bundle != null) {
+                                ProcessReservation(
+                                    slavePackage = bundle.getString("slave").orEmpty(),
+                                    pidIndex = bundle.getInt("pidIndex", -1),
+                                    startSeq = bundle.getInt("startSeq", -1),
+                                    ipcReq = bundle.getBinder("ipcReq")
+                                )
+                            } else {
+                                null
+                            }
+                            cont.resume(reservation)
                         } else {
-                            null
+                            cont.resume(null)
                         }
-                        cont.resume(reservation)
                     }
                     null
                 }
@@ -268,43 +270,40 @@ object DexWaxmoonEngine : VirtualEngine {
         }
     }
 
-    override fun launchIntent(launchIntent: Intent, userId: Int): Int {
-        return (exec(OP_LAUNCH_INTENT, launchIntent, null, userId) as? Int) ?: -1
-    }
-
-    fun onProviderCreate(role: EngineProviderRole, context: Context?) {
-        val opcode = when (role) {
-            EngineProviderRole.ADMIN -> OP_ADMIN_PROVIDER_CREATE
-            EngineProviderRole.ASSIST -> OP_ASSIST_PROVIDER_CREATE
-            EngineProviderRole.TOOL -> OP_TOOL_PROVIDER_CREATE
-            EngineProviderRole.PROXY -> return
+    private fun prewarmProxySlot(pidIndex: Int) {
+        val ctx = appContext ?: return
+        runCatching {
+            ctx.contentResolver
+                .acquireUnstableContentProviderClient("${ctx.packageName}:ProxyProvider.p$pidIndex")
+                ?.close()
+        }.onFailure { t ->
+            PersistentLog.w(TAG, "prewarmProxySlot(p$pidIndex) failed: ${t.message}")
         }
-        exec(opcode, context)
     }
 
-    fun callProvider(role: EngineProviderRole, method: String, arg: String?, extras: Bundle?): Bundle? {
-        val opcode = when (role) {
-            EngineProviderRole.ADMIN -> OP_ADMIN_PROVIDER_CALL
-            EngineProviderRole.ASSIST -> OP_ASSIST_PROVIDER_CALL
-            EngineProviderRole.TOOL -> OP_TOOL_PROVIDER_CALL
-            EngineProviderRole.PROXY -> OP_PROXY_CALL
+    private fun transactIpcReq(ipcReq: IBinder) {
+        val data = Parcel.obtain()
+        val reply = Parcel.obtain()
+        try {
+            data.writeInterfaceToken("ipc.hip.request")
+            if (ipcReq.transact(3, data, reply, 0)) {
+                reply.readException()
+            }
+        } catch (e: Exception) {
+            PersistentLog.w(TAG, "ipcReq transact(3) failed: ${e.message}")
+        } finally {
+            reply.recycle()
+            data.recycle()
         }
-        return exec(opcode, method, arg, extras) as? Bundle
-    }
-
-    fun rewriteProxyUri(uri: Uri): Uri? = exec(OP_REWRITE_URI, uri) as? Uri
-
-    fun onAssistCreate(activity: Activity) {
-        exec(OP_ASSIST_CREATE, activity)
-    }
-
-    fun onAssistSlotCreate(activity: Activity) {
-        exec(OP_ASSIST_SLOT_CREATE, activity)
     }
 
     private fun exec(opcode: Int, vararg args: Any?): Any? {
         val m = execMethod ?: error("DexWaxmoonEngine not initialized")
-        return m.invoke(null, opcode, args)
+        return try {
+            m.invoke(null, opcode, args)
+        } catch (e: InvocationTargetException) {
+            throw e.targetException ?: e
+        }
     }
 
     private fun ensureIoHookLoaded() {
@@ -316,73 +315,4 @@ object DexWaxmoonEngine : VirtualEngine {
 
     @JvmStatic
     external fun nativeInit(jClass: Class<*>, hostPkg: String): Int
-
-    private fun decryptAsset(context: Context, assetName: String, target: File) {
-        target.parentFile?.mkdirs()
-        context.assets.open(assetName).use { input ->
-            BufferedOutputStream(FileOutputStream(target), IO_BUFFER_SIZE).use { output ->
-                val buf = ByteArray(IO_BUFFER_SIZE)
-                while (true) {
-                    val read = input.read(buf)
-                    if (read == -1) break
-                    for (i in 0 until read) {
-                        buf[i] = (buf[i].toInt() xor 1).toByte()
-                    }
-                    output.write(buf, 0, read)
-                }
-            }
-        }
-    }
-
-    private fun extractLibs(engineJar: File, targetDir: File, targetAbi: String?) {
-        val canonicalRoot = targetDir.canonicalPath
-        val abiPrefix = targetAbi?.let { "lib/$it/" }
-        val buf = ByteArray(IO_BUFFER_SIZE)
-        ZipFile(engineJar).use { zip ->
-            val entries = zip.entries()
-            while (entries.hasMoreElements()) {
-                val entry = entries.nextElement()
-                if (!entry.name.startsWith("lib/") || entry.isDirectory) continue
-                if (abiPrefix != null && !entry.name.startsWith(abiPrefix)) continue
-                val outFile = File(targetDir, entry.name)
-                if (!outFile.canonicalPath.startsWith(canonicalRoot)) {
-                    throw SecurityException("Zip path traversal: ${entry.name}")
-                }
-                outFile.parentFile?.mkdirs()
-                zip.getInputStream(entry).use { input ->
-                    BufferedOutputStream(FileOutputStream(outFile), IO_BUFFER_SIZE).use { output ->
-                        while (true) {
-                            val read = input.read(buf)
-                            if (read == -1) break
-                            output.write(buf, 0, read)
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    private fun resolvePrimaryAbi(): String? {
-        return Build.SUPPORTED_64_BIT_ABIS.firstOrNull()
-            ?: Build.SUPPORTED_32_BIT_ABIS.firstOrNull()
-    }
-
-    private fun resolveNativeLibPath(libDir: File): String {
-        val abis = Build.SUPPORTED_64_BIT_ABIS.takeIf { it.isNotEmpty() }
-            ?: Build.SUPPORTED_32_BIT_ABIS
-        val dirs = abis.map { File(libDir, it) }.filter { it.isDirectory }
-        return if (dirs.isNotEmpty()) {
-            dirs.joinToString(File.pathSeparator) { it.path }
-        } else {
-            libDir.path
-        }
-    }
-
-    private fun findBootClassLoader(): ClassLoader {
-        var cl = DexWaxmoonEngine::class.java.classLoader
-        while (cl?.parent != null) {
-            cl = cl.parent
-        }
-        return cl ?: ClassLoader.getSystemClassLoader()
-    }
 }

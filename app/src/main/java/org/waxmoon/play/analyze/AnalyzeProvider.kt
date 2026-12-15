@@ -10,7 +10,7 @@ import android.os.Bundle
 open class AnalyzeProvider : ContentProvider() {
     private val appThreadBinder = Binder()
 
-    override fun onCreate(): Boolean = false
+    override fun onCreate(): Boolean = true
 
     override fun call(method: String, arg: String?, extras: Bundle?): Bundle? {
         if (method == "acquire") {

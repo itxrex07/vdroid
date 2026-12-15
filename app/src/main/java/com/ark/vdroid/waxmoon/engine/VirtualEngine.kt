@@ -1,8 +1,10 @@
 package com.ark.vdroid.waxmoon.engine
 
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
-import android.os.IBinder
+import android.net.Uri
+import android.os.Bundle
 
 enum class EngineProviderRole {
     ADMIN,
@@ -17,16 +19,9 @@ data class CloneResult(
     val message: String
 )
 
-data class ProcessReservation(
-    val slavePackage: String,
-    val pidIndex: Int,
-    val startSeq: Int,
-    val ipcReq: IBinder?
-)
-
 /**
  * Typed seam in front of the obfuscated virtual-space runtime (`o.e.d`).
- * All opcode numbers, magic flags, and reflection details sit behind this interface.
+ * All opcode numbers, proxy-slot reservation, binder IPC, and reflection details sit behind this interface.
  */
 interface VirtualEngine {
     fun attachBase(context: Context)
@@ -44,6 +39,15 @@ interface VirtualEngine {
     fun clearData(guestPackage: String, userId: Int = 0)
     fun forceStop(guestPackage: String, userId: Int = 0)
     fun getLaunchIntent(guestPackage: String, userId: Int = 0): Intent?
-    suspend fun reserveProcess(userId: Int, launchIntent: Intent): ProcessReservation?
-    fun launchIntent(launchIntent: Intent, userId: Int = 0): Int
+    suspend fun launchIntent(
+        launchIntent: Intent,
+        userId: Int = 0,
+        launchAssist: (suspend (Intent) -> Unit)? = null
+    ): Int
+
+    fun onProviderCreate(role: EngineProviderRole, context: Context?)
+    fun callProvider(role: EngineProviderRole, method: String, arg: String?, extras: Bundle?): Bundle?
+    fun rewriteProxyUri(uri: Uri): Uri?
+    fun onAssistCreate(activity: Activity)
+    fun onAssistSlotCreate(activity: Activity)
 }

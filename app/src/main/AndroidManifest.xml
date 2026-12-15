@@ -11,7 +11,6 @@
     <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
@@ -76,7 +75,7 @@
 
     <application
         android:name=".WaxmoonApplication"
-        android:allowBackup="true"
+        android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="@xml/backup_rules"
         android:icon="@mipmap/ic_launcher"
@@ -102,13 +101,13 @@
             android:name="org.waxmoon.play.AssistProvider"
             android:authorities="${applicationId}:AssistProvider"
             android:enabled="true"
-            android:exported="true"
+            android:exported="false"
             android:process=":admin" />
         <provider
             android:name="org.waxmoon.play.ToolProvider"
             android:authorities="${applicationId}:ToolProvider"
             android:enabled="true"
-            android:exported="true"
+            android:exported="false"
             android:process=":admin" />
         <provider
             android:name="org.waxmoon.play.proxy.ProxyFileProvider"
@@ -120,12 +119,12 @@
         <provider
             android:name="org.waxmoon.play.AdminProvider"
             android:authorities="${applicationId}:AdminProvider"
-            android:exported="true"
+            android:exported="false"
             android:process=":admin" />
         <provider
             android:name="org.waxmoon.play.TransactProvider"
             android:authorities="${applicationId}:TransactProvider"
-            android:exported="true" />
+            android:exported="false" />
 
         <service
             android:name="org.waxmoon.play.AdminService"
@@ -157,138 +156,138 @@
         <activity android:name="org.waxmoon.play.proxy.ProxyChooseTypeAndAccountActivity" android:exported="false" />
         <activity android:name="org.waxmoon.play.proxy.ProxyChooseAccountTypeActivity" android:exported="false" />
         <activity android:name="org.waxmoon.play.proxy.ProxyCredentialActivity" android:exported="false" android:theme="@style/Theme.Vdroidwaxmoon.Translucent" />
-        <activity android:name="org.waxmoon.play.proxy.ProxyActivity$P" android:exported="false" android:multiprocess="true" android:screenOrientation="portrait" />
+        <activity android:name="org.waxmoon.play.proxy.ProxyActivity$P" android:exported="false" android:multiprocess="true" android:screenOrientation="portrait" android:theme="@style/Theme.Vdroidwaxmoon.GuestSplash" />
         <activity android:name="org.waxmoon.play.proxy.ProxyActivity$PT" android:exported="false" android:multiprocess="true" android:screenOrientation="portrait" android:theme="@style/Theme.Vdroidwaxmoon.Translucent" />
-        <activity android:name="org.waxmoon.play.proxy.ProxyActivity$L" android:exported="false" android:launchMode="singleTop" android:multiprocess="true" android:screenOrientation="landscape" />
+        <activity android:name="org.waxmoon.play.proxy.ProxyActivity$L" android:exported="false" android:launchMode="singleTop" android:multiprocess="true" android:screenOrientation="landscape" android:theme="@style/Theme.Vdroidwaxmoon.GuestSplash" />
         <activity android:name="org.waxmoon.play.proxy.ProxyActivity$LT" android:exported="false" android:launchMode="singleTop" android:multiprocess="true" android:screenOrientation="landscape" android:theme="@style/Theme.Vdroidwaxmoon.Translucent" />
-        <activity android:name="org.waxmoon.play.proxy.ProxyActivity$B" android:exported="false" android:multiprocess="true" android:screenOrientation="behind" />
+        <activity android:name="org.waxmoon.play.proxy.ProxyActivity$B" android:exported="false" android:multiprocess="true" android:screenOrientation="behind" android:theme="@style/Theme.Vdroidwaxmoon.GuestSplash" />
         <activity android:name="org.waxmoon.play.proxy.ProxyActivity$BT" android:exported="false" android:multiprocess="true" android:screenOrientation="behind" android:theme="@style/Theme.Vdroidwaxmoon.Translucent" />
         <activity android:name="org.waxmoon.play.proxy.ProxyActivity$WP" android:exported="false" android:multiprocess="true" android:screenOrientation="portrait" android:theme="@android:style/Theme.Wallpaper.NoTitleBar" />
         <activity android:name="org.waxmoon.play.proxy.ProxyActivity$WL" android:exported="false" android:launchMode="singleTop" android:multiprocess="true" android:screenOrientation="landscape" android:theme="@android:style/Theme.Wallpaper.NoTitleBar" />
-        <activity android:name="org.waxmoon.play.proxy.ProxyActivity$I" android:exported="false" android:multiprocess="true" />
+        <activity android:name="org.waxmoon.play.proxy.ProxyActivity$I" android:exported="false" android:multiprocess="true" android:theme="@style/Theme.Vdroidwaxmoon.GuestSplash" />
 
         <!-- Analyze slots -->
-        <provider android:name="org.waxmoon.play.analyze.AnalyzeProvider$P0" android:authorities="${applicationId}:AnalyzeProvider.p0" android:exported="true" android:process=":analyze.p0" />
-        <provider android:name="org.waxmoon.play.analyze.AnalyzeProvider$P1" android:authorities="${applicationId}:AnalyzeProvider.p1" android:exported="true" android:process=":analyze.p1" />
-        <provider android:name="org.waxmoon.play.analyze.AnalyzeProvider$P2" android:authorities="${applicationId}:AnalyzeProvider.p2" android:exported="true" android:process=":analyze.p2" />
-        <provider android:name="org.waxmoon.play.analyze.AnalyzeProvider$P3" android:authorities="${applicationId}:AnalyzeProvider.p3" android:exported="true" android:process=":analyze.p3" />
-        <provider android:name="org.waxmoon.play.analyze.AnalyzeProvider$P4" android:authorities="${applicationId}:AnalyzeProvider.p4" android:exported="true" android:process=":analyze.p4" />
-        <provider android:name="org.waxmoon.play.analyze.AnalyzeProvider$P5" android:authorities="${applicationId}:AnalyzeProvider.p5" android:exported="true" android:process=":analyze.p5" />
-        <provider android:name="org.waxmoon.play.analyze.AnalyzeProvider$P6" android:authorities="${applicationId}:AnalyzeProvider.p6" android:exported="true" android:process=":analyze.p6" />
-        <provider android:name="org.waxmoon.play.analyze.AnalyzeProvider$P7" android:authorities="${applicationId}:AnalyzeProvider.p7" android:exported="true" android:process=":analyze.p7" />
-        <provider android:name="org.waxmoon.play.analyze.AnalyzeProvider$P8" android:authorities="${applicationId}:AnalyzeProvider.p8" android:exported="true" android:process=":analyze.p8" />
-        <provider android:name="org.waxmoon.play.analyze.AnalyzeProvider$P9" android:authorities="${applicationId}:AnalyzeProvider.p9" android:exported="true" android:process=":analyze.p9" />
-        <provider android:name="org.waxmoon.play.analyze.AnalyzeProvider$P10" android:authorities="${applicationId}:AnalyzeProvider.p10" android:exported="true" android:process=":analyze.p10" />
-        <provider android:name="org.waxmoon.play.analyze.AnalyzeProvider$P11" android:authorities="${applicationId}:AnalyzeProvider.p11" android:exported="true" android:process=":analyze.p11" />
-        <provider android:name="org.waxmoon.play.analyze.AnalyzeProvider$P12" android:authorities="${applicationId}:AnalyzeProvider.p12" android:exported="true" android:process=":analyze.p12" />
-        <provider android:name="org.waxmoon.play.analyze.AnalyzeProvider$P13" android:authorities="${applicationId}:AnalyzeProvider.p13" android:exported="true" android:process=":analyze.p13" />
-        <provider android:name="org.waxmoon.play.analyze.AnalyzeProvider$P14" android:authorities="${applicationId}:AnalyzeProvider.p14" android:exported="true" android:process=":analyze.p14" />
-        <provider android:name="org.waxmoon.play.analyze.AnalyzeProvider$P15" android:authorities="${applicationId}:AnalyzeProvider.p15" android:exported="true" android:process=":analyze.p15" />
-        <provider android:name="org.waxmoon.play.analyze.AnalyzeProvider$P16" android:authorities="${applicationId}:AnalyzeProvider.p16" android:exported="true" android:process=":analyze.p16" />
-        <provider android:name="org.waxmoon.play.analyze.AnalyzeProvider$P17" android:authorities="${applicationId}:AnalyzeProvider.p17" android:exported="true" android:process=":analyze.p17" />
-        <provider android:name="org.waxmoon.play.analyze.AnalyzeProvider$P18" android:authorities="${applicationId}:AnalyzeProvider.p18" android:exported="true" android:process=":analyze.p18" />
-        <provider android:name="org.waxmoon.play.analyze.AnalyzeProvider$P19" android:authorities="${applicationId}:AnalyzeProvider.p19" android:exported="true" android:process=":analyze.p19" />
+        <provider android:name="org.waxmoon.play.analyze.AnalyzeProvider$P0" android:authorities="${applicationId}:AnalyzeProvider.p0" android:exported="false" android:process=":analyze.p0" />
+        <provider android:name="org.waxmoon.play.analyze.AnalyzeProvider$P1" android:authorities="${applicationId}:AnalyzeProvider.p1" android:exported="false" android:process=":analyze.p1" />
+        <provider android:name="org.waxmoon.play.analyze.AnalyzeProvider$P2" android:authorities="${applicationId}:AnalyzeProvider.p2" android:exported="false" android:process=":analyze.p2" />
+        <provider android:name="org.waxmoon.play.analyze.AnalyzeProvider$P3" android:authorities="${applicationId}:AnalyzeProvider.p3" android:exported="false" android:process=":analyze.p3" />
+        <provider android:name="org.waxmoon.play.analyze.AnalyzeProvider$P4" android:authorities="${applicationId}:AnalyzeProvider.p4" android:exported="false" android:process=":analyze.p4" />
+        <provider android:name="org.waxmoon.play.analyze.AnalyzeProvider$P5" android:authorities="${applicationId}:AnalyzeProvider.p5" android:exported="false" android:process=":analyze.p5" />
+        <provider android:name="org.waxmoon.play.analyze.AnalyzeProvider$P6" android:authorities="${applicationId}:AnalyzeProvider.p6" android:exported="false" android:process=":analyze.p6" />
+        <provider android:name="org.waxmoon.play.analyze.AnalyzeProvider$P7" android:authorities="${applicationId}:AnalyzeProvider.p7" android:exported="false" android:process=":analyze.p7" />
+        <provider android:name="org.waxmoon.play.analyze.AnalyzeProvider$P8" android:authorities="${applicationId}:AnalyzeProvider.p8" android:exported="false" android:process=":analyze.p8" />
+        <provider android:name="org.waxmoon.play.analyze.AnalyzeProvider$P9" android:authorities="${applicationId}:AnalyzeProvider.p9" android:exported="false" android:process=":analyze.p9" />
+        <provider android:name="org.waxmoon.play.analyze.AnalyzeProvider$P10" android:authorities="${applicationId}:AnalyzeProvider.p10" android:exported="false" android:process=":analyze.p10" />
+        <provider android:name="org.waxmoon.play.analyze.AnalyzeProvider$P11" android:authorities="${applicationId}:AnalyzeProvider.p11" android:exported="false" android:process=":analyze.p11" />
+        <provider android:name="org.waxmoon.play.analyze.AnalyzeProvider$P12" android:authorities="${applicationId}:AnalyzeProvider.p12" android:exported="false" android:process=":analyze.p12" />
+        <provider android:name="org.waxmoon.play.analyze.AnalyzeProvider$P13" android:authorities="${applicationId}:AnalyzeProvider.p13" android:exported="false" android:process=":analyze.p13" />
+        <provider android:name="org.waxmoon.play.analyze.AnalyzeProvider$P14" android:authorities="${applicationId}:AnalyzeProvider.p14" android:exported="false" android:process=":analyze.p14" />
+        <provider android:name="org.waxmoon.play.analyze.AnalyzeProvider$P15" android:authorities="${applicationId}:AnalyzeProvider.p15" android:exported="false" android:process=":analyze.p15" />
+        <provider android:name="org.waxmoon.play.analyze.AnalyzeProvider$P16" android:authorities="${applicationId}:AnalyzeProvider.p16" android:exported="false" android:process=":analyze.p16" />
+        <provider android:name="org.waxmoon.play.analyze.AnalyzeProvider$P17" android:authorities="${applicationId}:AnalyzeProvider.p17" android:exported="false" android:process=":analyze.p17" />
+        <provider android:name="org.waxmoon.play.analyze.AnalyzeProvider$P18" android:authorities="${applicationId}:AnalyzeProvider.p18" android:exported="false" android:process=":analyze.p18" />
+        <provider android:name="org.waxmoon.play.analyze.AnalyzeProvider$P19" android:authorities="${applicationId}:AnalyzeProvider.p19" android:exported="false" android:process=":analyze.p19" />
 
         <!-- Proxy slot processes (P0..P49) -->
         <activity android:name="org.waxmoon.play.proxy.AssistActivity$P0" android:exported="false" android:excludeFromRecents="true" android:theme="@android:style/Theme.Translucent.NoTitleBar" android:process=":proxy.p0" />
-        <provider android:name="org.waxmoon.play.proxy.ProxyProvider$P0" android:authorities="${applicationId}:ProxyProvider.p0" android:exported="true" android:process=":proxy.p0" />
+        <provider android:name="org.waxmoon.play.proxy.ProxyProvider$P0" android:authorities="${applicationId}:ProxyProvider.p0" android:exported="false" android:process=":proxy.p0" />
         <activity android:name="org.waxmoon.play.proxy.AssistActivity$P1" android:exported="false" android:excludeFromRecents="true" android:theme="@android:style/Theme.Translucent.NoTitleBar" android:process=":proxy.p1" />
-        <provider android:name="org.waxmoon.play.proxy.ProxyProvider$P1" android:authorities="${applicationId}:ProxyProvider.p1" android:exported="true" android:process=":proxy.p1" />
+        <provider android:name="org.waxmoon.play.proxy.ProxyProvider$P1" android:authorities="${applicationId}:ProxyProvider.p1" android:exported="false" android:process=":proxy.p1" />
         <activity android:name="org.waxmoon.play.proxy.AssistActivity$P2" android:exported="false" android:excludeFromRecents="true" android:theme="@android:style/Theme.Translucent.NoTitleBar" android:process=":proxy.p2" />
-        <provider android:name="org.waxmoon.play.proxy.ProxyProvider$P2" android:authorities="${applicationId}:ProxyProvider.p2" android:exported="true" android:process=":proxy.p2" />
+        <provider android:name="org.waxmoon.play.proxy.ProxyProvider$P2" android:authorities="${applicationId}:ProxyProvider.p2" android:exported="false" android:process=":proxy.p2" />
         <activity android:name="org.waxmoon.play.proxy.AssistActivity$P3" android:exported="false" android:excludeFromRecents="true" android:theme="@android:style/Theme.Translucent.NoTitleBar" android:process=":proxy.p3" />
-        <provider android:name="org.waxmoon.play.proxy.ProxyProvider$P3" android:authorities="${applicationId}:ProxyProvider.p3" android:exported="true" android:process=":proxy.p3" />
+        <provider android:name="org.waxmoon.play.proxy.ProxyProvider$P3" android:authorities="${applicationId}:ProxyProvider.p3" android:exported="false" android:process=":proxy.p3" />
         <activity android:name="org.waxmoon.play.proxy.AssistActivity$P4" android:exported="false" android:excludeFromRecents="true" android:theme="@android:style/Theme.Translucent.NoTitleBar" android:process=":proxy.p4" />
-        <provider android:name="org.waxmoon.play.proxy.ProxyProvider$P4" android:authorities="${applicationId}:ProxyProvider.p4" android:exported="true" android:process=":proxy.p4" />
+        <provider android:name="org.waxmoon.play.proxy.ProxyProvider$P4" android:authorities="${applicationId}:ProxyProvider.p4" android:exported="false" android:process=":proxy.p4" />
         <activity android:name="org.waxmoon.play.proxy.AssistActivity$P5" android:exported="false" android:excludeFromRecents="true" android:theme="@android:style/Theme.Translucent.NoTitleBar" android:process=":proxy.p5" />
-        <provider android:name="org.waxmoon.play.proxy.ProxyProvider$P5" android:authorities="${applicationId}:ProxyProvider.p5" android:exported="true" android:process=":proxy.p5" />
+        <provider android:name="org.waxmoon.play.proxy.ProxyProvider$P5" android:authorities="${applicationId}:ProxyProvider.p5" android:exported="false" android:process=":proxy.p5" />
         <activity android:name="org.waxmoon.play.proxy.AssistActivity$P6" android:exported="false" android:excludeFromRecents="true" android:theme="@android:style/Theme.Translucent.NoTitleBar" android:process=":proxy.p6" />
-        <provider android:name="org.waxmoon.play.proxy.ProxyProvider$P6" android:authorities="${applicationId}:ProxyProvider.p6" android:exported="true" android:process=":proxy.p6" />
+        <provider android:name="org.waxmoon.play.proxy.ProxyProvider$P6" android:authorities="${applicationId}:ProxyProvider.p6" android:exported="false" android:process=":proxy.p6" />
         <activity android:name="org.waxmoon.play.proxy.AssistActivity$P7" android:exported="false" android:excludeFromRecents="true" android:theme="@android:style/Theme.Translucent.NoTitleBar" android:process=":proxy.p7" />
-        <provider android:name="org.waxmoon.play.proxy.ProxyProvider$P7" android:authorities="${applicationId}:ProxyProvider.p7" android:exported="true" android:process=":proxy.p7" />
+        <provider android:name="org.waxmoon.play.proxy.ProxyProvider$P7" android:authorities="${applicationId}:ProxyProvider.p7" android:exported="false" android:process=":proxy.p7" />
         <activity android:name="org.waxmoon.play.proxy.AssistActivity$P8" android:exported="false" android:excludeFromRecents="true" android:theme="@android:style/Theme.Translucent.NoTitleBar" android:process=":proxy.p8" />
-        <provider android:name="org.waxmoon.play.proxy.ProxyProvider$P8" android:authorities="${applicationId}:ProxyProvider.p8" android:exported="true" android:process=":proxy.p8" />
+        <provider android:name="org.waxmoon.play.proxy.ProxyProvider$P8" android:authorities="${applicationId}:ProxyProvider.p8" android:exported="false" android:process=":proxy.p8" />
         <activity android:name="org.waxmoon.play.proxy.AssistActivity$P9" android:exported="false" android:excludeFromRecents="true" android:theme="@android:style/Theme.Translucent.NoTitleBar" android:process=":proxy.p9" />
-        <provider android:name="org.waxmoon.play.proxy.ProxyProvider$P9" android:authorities="${applicationId}:ProxyProvider.p9" android:exported="true" android:process=":proxy.p9" />
+        <provider android:name="org.waxmoon.play.proxy.ProxyProvider$P9" android:authorities="${applicationId}:ProxyProvider.p9" android:exported="false" android:process=":proxy.p9" />
         <activity android:name="org.waxmoon.play.proxy.AssistActivity$P10" android:exported="false" android:excludeFromRecents="true" android:theme="@android:style/Theme.Translucent.NoTitleBar" android:process=":proxy.p10" />
-        <provider android:name="org.waxmoon.play.proxy.ProxyProvider$P10" android:authorities="${applicationId}:ProxyProvider.p10" android:exported="true" android:process=":proxy.p10" />
+        <provider android:name="org.waxmoon.play.proxy.ProxyProvider$P10" android:authorities="${applicationId}:ProxyProvider.p10" android:exported="false" android:process=":proxy.p10" />
         <activity android:name="org.waxmoon.play.proxy.AssistActivity$P11" android:exported="false" android:excludeFromRecents="true" android:theme="@android:style/Theme.Translucent.NoTitleBar" android:process=":proxy.p11" />
-        <provider android:name="org.waxmoon.play.proxy.ProxyProvider$P11" android:authorities="${applicationId}:ProxyProvider.p11" android:exported="true" android:process=":proxy.p11" />
+        <provider android:name="org.waxmoon.play.proxy.ProxyProvider$P11" android:authorities="${applicationId}:ProxyProvider.p11" android:exported="false" android:process=":proxy.p11" />
         <activity android:name="org.waxmoon.play.proxy.AssistActivity$P12" android:exported="false" android:excludeFromRecents="true" android:theme="@android:style/Theme.Translucent.NoTitleBar" android:process=":proxy.p12" />
-        <provider android:name="org.waxmoon.play.proxy.ProxyProvider$P12" android:authorities="${applicationId}:ProxyProvider.p12" android:exported="true" android:process=":proxy.p12" />
+        <provider android:name="org.waxmoon.play.proxy.ProxyProvider$P12" android:authorities="${applicationId}:ProxyProvider.p12" android:exported="false" android:process=":proxy.p12" />
         <activity android:name="org.waxmoon.play.proxy.AssistActivity$P13" android:exported="false" android:excludeFromRecents="true" android:theme="@android:style/Theme.Translucent.NoTitleBar" android:process=":proxy.p13" />
-        <provider android:name="org.waxmoon.play.proxy.ProxyProvider$P13" android:authorities="${applicationId}:ProxyProvider.p13" android:exported="true" android:process=":proxy.p13" />
+        <provider android:name="org.waxmoon.play.proxy.ProxyProvider$P13" android:authorities="${applicationId}:ProxyProvider.p13" android:exported="false" android:process=":proxy.p13" />
         <activity android:name="org.waxmoon.play.proxy.AssistActivity$P14" android:exported="false" android:excludeFromRecents="true" android:theme="@android:style/Theme.Translucent.NoTitleBar" android:process=":proxy.p14" />
-        <provider android:name="org.waxmoon.play.proxy.ProxyProvider$P14" android:authorities="${applicationId}:ProxyProvider.p14" android:exported="true" android:process=":proxy.p14" />
+        <provider android:name="org.waxmoon.play.proxy.ProxyProvider$P14" android:authorities="${applicationId}:ProxyProvider.p14" android:exported="false" android:process=":proxy.p14" />
         <activity android:name="org.waxmoon.play.proxy.AssistActivity$P15" android:exported="false" android:excludeFromRecents="true" android:theme="@android:style/Theme.Translucent.NoTitleBar" android:process=":proxy.p15" />
-        <provider android:name="org.waxmoon.play.proxy.ProxyProvider$P15" android:authorities="${applicationId}:ProxyProvider.p15" android:exported="true" android:process=":proxy.p15" />
+        <provider android:name="org.waxmoon.play.proxy.ProxyProvider$P15" android:authorities="${applicationId}:ProxyProvider.p15" android:exported="false" android:process=":proxy.p15" />
         <activity android:name="org.waxmoon.play.proxy.AssistActivity$P16" android:exported="false" android:excludeFromRecents="true" android:theme="@android:style/Theme.Translucent.NoTitleBar" android:process=":proxy.p16" />
-        <provider android:name="org.waxmoon.play.proxy.ProxyProvider$P16" android:authorities="${applicationId}:ProxyProvider.p16" android:exported="true" android:process=":proxy.p16" />
+        <provider android:name="org.waxmoon.play.proxy.ProxyProvider$P16" android:authorities="${applicationId}:ProxyProvider.p16" android:exported="false" android:process=":proxy.p16" />
         <activity android:name="org.waxmoon.play.proxy.AssistActivity$P17" android:exported="false" android:excludeFromRecents="true" android:theme="@android:style/Theme.Translucent.NoTitleBar" android:process=":proxy.p17" />
-        <provider android:name="org.waxmoon.play.proxy.ProxyProvider$P17" android:authorities="${applicationId}:ProxyProvider.p17" android:exported="true" android:process=":proxy.p17" />
+        <provider android:name="org.waxmoon.play.proxy.ProxyProvider$P17" android:authorities="${applicationId}:ProxyProvider.p17" android:exported="false" android:process=":proxy.p17" />
         <activity android:name="org.waxmoon.play.proxy.AssistActivity$P18" android:exported="false" android:excludeFromRecents="true" android:theme="@android:style/Theme.Translucent.NoTitleBar" android:process=":proxy.p18" />
-        <provider android:name="org.waxmoon.play.proxy.ProxyProvider$P18" android:authorities="${applicationId}:ProxyProvider.p18" android:exported="true" android:process=":proxy.p18" />
+        <provider android:name="org.waxmoon.play.proxy.ProxyProvider$P18" android:authorities="${applicationId}:ProxyProvider.p18" android:exported="false" android:process=":proxy.p18" />
         <activity android:name="org.waxmoon.play.proxy.AssistActivity$P19" android:exported="false" android:excludeFromRecents="true" android:theme="@android:style/Theme.Translucent.NoTitleBar" android:process=":proxy.p19" />
-        <provider android:name="org.waxmoon.play.proxy.ProxyProvider$P19" android:authorities="${applicationId}:ProxyProvider.p19" android:exported="true" android:process=":proxy.p19" />
+        <provider android:name="org.waxmoon.play.proxy.ProxyProvider$P19" android:authorities="${applicationId}:ProxyProvider.p19" android:exported="false" android:process=":proxy.p19" />
         <activity android:name="org.waxmoon.play.proxy.AssistActivity$P20" android:exported="false" android:excludeFromRecents="true" android:theme="@android:style/Theme.Translucent.NoTitleBar" android:process=":proxy.p20" />
-        <provider android:name="org.waxmoon.play.proxy.ProxyProvider$P20" android:authorities="${applicationId}:ProxyProvider.p20" android:exported="true" android:process=":proxy.p20" />
+        <provider android:name="org.waxmoon.play.proxy.ProxyProvider$P20" android:authorities="${applicationId}:ProxyProvider.p20" android:exported="false" android:process=":proxy.p20" />
         <activity android:name="org.waxmoon.play.proxy.AssistActivity$P21" android:exported="false" android:excludeFromRecents="true" android:theme="@android:style/Theme.Translucent.NoTitleBar" android:process=":proxy.p21" />
-        <provider android:name="org.waxmoon.play.proxy.ProxyProvider$P21" android:authorities="${applicationId}:ProxyProvider.p21" android:exported="true" android:process=":proxy.p21" />
+        <provider android:name="org.waxmoon.play.proxy.ProxyProvider$P21" android:authorities="${applicationId}:ProxyProvider.p21" android:exported="false" android:process=":proxy.p21" />
         <activity android:name="org.waxmoon.play.proxy.AssistActivity$P22" android:exported="false" android:excludeFromRecents="true" android:theme="@android:style/Theme.Translucent.NoTitleBar" android:process=":proxy.p22" />
-        <provider android:name="org.waxmoon.play.proxy.ProxyProvider$P22" android:authorities="${applicationId}:ProxyProvider.p22" android:exported="true" android:process=":proxy.p22" />
+        <provider android:name="org.waxmoon.play.proxy.ProxyProvider$P22" android:authorities="${applicationId}:ProxyProvider.p22" android:exported="false" android:process=":proxy.p22" />
         <activity android:name="org.waxmoon.play.proxy.AssistActivity$P23" android:exported="false" android:excludeFromRecents="true" android:theme="@android:style/Theme.Translucent.NoTitleBar" android:process=":proxy.p23" />
-        <provider android:name="org.waxmoon.play.proxy.ProxyProvider$P23" android:authorities="${applicationId}:ProxyProvider.p23" android:exported="true" android:process=":proxy.p23" />
+        <provider android:name="org.waxmoon.play.proxy.ProxyProvider$P23" android:authorities="${applicationId}:ProxyProvider.p23" android:exported="false" android:process=":proxy.p23" />
         <activity android:name="org.waxmoon.play.proxy.AssistActivity$P24" android:exported="false" android:excludeFromRecents="true" android:theme="@android:style/Theme.Translucent.NoTitleBar" android:process=":proxy.p24" />
-        <provider android:name="org.waxmoon.play.proxy.ProxyProvider$P24" android:authorities="${applicationId}:ProxyProvider.p24" android:exported="true" android:process=":proxy.p24" />
+        <provider android:name="org.waxmoon.play.proxy.ProxyProvider$P24" android:authorities="${applicationId}:ProxyProvider.p24" android:exported="false" android:process=":proxy.p24" />
         <activity android:name="org.waxmoon.play.proxy.AssistActivity$P25" android:exported="false" android:excludeFromRecents="true" android:theme="@android:style/Theme.Translucent.NoTitleBar" android:process=":proxy.p25" />
-        <provider android:name="org.waxmoon.play.proxy.ProxyProvider$P25" android:authorities="${applicationId}:ProxyProvider.p25" android:exported="true" android:process=":proxy.p25" />
+        <provider android:name="org.waxmoon.play.proxy.ProxyProvider$P25" android:authorities="${applicationId}:ProxyProvider.p25" android:exported="false" android:process=":proxy.p25" />
         <activity android:name="org.waxmoon.play.proxy.AssistActivity$P26" android:exported="false" android:excludeFromRecents="true" android:theme="@android:style/Theme.Translucent.NoTitleBar" android:process=":proxy.p26" />
-        <provider android:name="org.waxmoon.play.proxy.ProxyProvider$P26" android:authorities="${applicationId}:ProxyProvider.p26" android:exported="true" android:process=":proxy.p26" />
+        <provider android:name="org.waxmoon.play.proxy.ProxyProvider$P26" android:authorities="${applicationId}:ProxyProvider.p26" android:exported="false" android:process=":proxy.p26" />
         <activity android:name="org.waxmoon.play.proxy.AssistActivity$P27" android:exported="false" android:excludeFromRecents="true" android:theme="@android:style/Theme.Translucent.NoTitleBar" android:process=":proxy.p27" />
-        <provider android:name="org.waxmoon.play.proxy.ProxyProvider$P27" android:authorities="${applicationId}:ProxyProvider.p27" android:exported="true" android:process=":proxy.p27" />
+        <provider android:name="org.waxmoon.play.proxy.ProxyProvider$P27" android:authorities="${applicationId}:ProxyProvider.p27" android:exported="false" android:process=":proxy.p27" />
         <activity android:name="org.waxmoon.play.proxy.AssistActivity$P28" android:exported="false" android:excludeFromRecents="true" android:theme="@android:style/Theme.Translucent.NoTitleBar" android:process=":proxy.p28" />
-        <provider android:name="org.waxmoon.play.proxy.ProxyProvider$P28" android:authorities="${applicationId}:ProxyProvider.p28" android:exported="true" android:process=":proxy.p28" />
+        <provider android:name="org.waxmoon.play.proxy.ProxyProvider$P28" android:authorities="${applicationId}:ProxyProvider.p28" android:exported="false" android:process=":proxy.p28" />
         <activity android:name="org.waxmoon.play.proxy.AssistActivity$P29" android:exported="false" android:excludeFromRecents="true" android:theme="@android:style/Theme.Translucent.NoTitleBar" android:process=":proxy.p29" />
-        <provider android:name="org.waxmoon.play.proxy.ProxyProvider$P29" android:authorities="${applicationId}:ProxyProvider.p29" android:exported="true" android:process=":proxy.p29" />
+        <provider android:name="org.waxmoon.play.proxy.ProxyProvider$P29" android:authorities="${applicationId}:ProxyProvider.p29" android:exported="false" android:process=":proxy.p29" />
         <activity android:name="org.waxmoon.play.proxy.AssistActivity$P30" android:exported="false" android:excludeFromRecents="true" android:theme="@android:style/Theme.Translucent.NoTitleBar" android:process=":proxy.p30" />
-        <provider android:name="org.waxmoon.play.proxy.ProxyProvider$P30" android:authorities="${applicationId}:ProxyProvider.p30" android:exported="true" android:process=":proxy.p30" />
+        <provider android:name="org.waxmoon.play.proxy.ProxyProvider$P30" android:authorities="${applicationId}:ProxyProvider.p30" android:exported="false" android:process=":proxy.p30" />
         <activity android:name="org.waxmoon.play.proxy.AssistActivity$P31" android:exported="false" android:excludeFromRecents="true" android:theme="@android:style/Theme.Translucent.NoTitleBar" android:process=":proxy.p31" />
-        <provider android:name="org.waxmoon.play.proxy.ProxyProvider$P31" android:authorities="${applicationId}:ProxyProvider.p31" android:exported="true" android:process=":proxy.p31" />
+        <provider android:name="org.waxmoon.play.proxy.ProxyProvider$P31" android:authorities="${applicationId}:ProxyProvider.p31" android:exported="false" android:process=":proxy.p31" />
         <activity android:name="org.waxmoon.play.proxy.AssistActivity$P32" android:exported="false" android:excludeFromRecents="true" android:theme="@android:style/Theme.Translucent.NoTitleBar" android:process=":proxy.p32" />
-        <provider android:name="org.waxmoon.play.proxy.ProxyProvider$P32" android:authorities="${applicationId}:ProxyProvider.p32" android:exported="true" android:process=":proxy.p32" />
+        <provider android:name="org.waxmoon.play.proxy.ProxyProvider$P32" android:authorities="${applicationId}:ProxyProvider.p32" android:exported="false" android:process=":proxy.p32" />
         <activity android:name="org.waxmoon.play.proxy.AssistActivity$P33" android:exported="false" android:excludeFromRecents="true" android:theme="@android:style/Theme.Translucent.NoTitleBar" android:process=":proxy.p33" />
-        <provider android:name="org.waxmoon.play.proxy.ProxyProvider$P33" android:authorities="${applicationId}:ProxyProvider.p33" android:exported="true" android:process=":proxy.p33" />
+        <provider android:name="org.waxmoon.play.proxy.ProxyProvider$P33" android:authorities="${applicationId}:ProxyProvider.p33" android:exported="false" android:process=":proxy.p33" />
         <activity android:name="org.waxmoon.play.proxy.AssistActivity$P34" android:exported="false" android:excludeFromRecents="true" android:theme="@android:style/Theme.Translucent.NoTitleBar" android:process=":proxy.p34" />
-        <provider android:name="org.waxmoon.play.proxy.ProxyProvider$P34" android:authorities="${applicationId}:ProxyProvider.p34" android:exported="true" android:process=":proxy.p34" />
+        <provider android:name="org.waxmoon.play.proxy.ProxyProvider$P34" android:authorities="${applicationId}:ProxyProvider.p34" android:exported="false" android:process=":proxy.p34" />
         <activity android:name="org.waxmoon.play.proxy.AssistActivity$P35" android:exported="false" android:excludeFromRecents="true" android:theme="@android:style/Theme.Translucent.NoTitleBar" android:process=":proxy.p35" />
-        <provider android:name="org.waxmoon.play.proxy.ProxyProvider$P35" android:authorities="${applicationId}:ProxyProvider.p35" android:exported="true" android:process=":proxy.p35" />
+        <provider android:name="org.waxmoon.play.proxy.ProxyProvider$P35" android:authorities="${applicationId}:ProxyProvider.p35" android:exported="false" android:process=":proxy.p35" />
         <activity android:name="org.waxmoon.play.proxy.AssistActivity$P36" android:exported="false" android:excludeFromRecents="true" android:theme="@android:style/Theme.Translucent.NoTitleBar" android:process=":proxy.p36" />
-        <provider android:name="org.waxmoon.play.proxy.ProxyProvider$P36" android:authorities="${applicationId}:ProxyProvider.p36" android:exported="true" android:process=":proxy.p36" />
+        <provider android:name="org.waxmoon.play.proxy.ProxyProvider$P36" android:authorities="${applicationId}:ProxyProvider.p36" android:exported="false" android:process=":proxy.p36" />
         <activity android:name="org.waxmoon.play.proxy.AssistActivity$P37" android:exported="false" android:excludeFromRecents="true" android:theme="@android:style/Theme.Translucent.NoTitleBar" android:process=":proxy.p37" />
-        <provider android:name="org.waxmoon.play.proxy.ProxyProvider$P37" android:authorities="${applicationId}:ProxyProvider.p37" android:exported="true" android:process=":proxy.p37" />
+        <provider android:name="org.waxmoon.play.proxy.ProxyProvider$P37" android:authorities="${applicationId}:ProxyProvider.p37" android:exported="false" android:process=":proxy.p37" />
         <activity android:name="org.waxmoon.play.proxy.AssistActivity$P38" android:exported="false" android:excludeFromRecents="true" android:theme="@android:style/Theme.Translucent.NoTitleBar" android:process=":proxy.p38" />
-        <provider android:name="org.waxmoon.play.proxy.ProxyProvider$P38" android:authorities="${applicationId}:ProxyProvider.p38" android:exported="true" android:process=":proxy.p38" />
+        <provider android:name="org.waxmoon.play.proxy.ProxyProvider$P38" android:authorities="${applicationId}:ProxyProvider.p38" android:exported="false" android:process=":proxy.p38" />
         <activity android:name="org.waxmoon.play.proxy.AssistActivity$P39" android:exported="false" android:excludeFromRecents="true" android:theme="@android:style/Theme.Translucent.NoTitleBar" android:process=":proxy.p39" />
-        <provider android:name="org.waxmoon.play.proxy.ProxyProvider$P39" android:authorities="${applicationId}:ProxyProvider.p39" android:exported="true" android:process=":proxy.p39" />
+        <provider android:name="org.waxmoon.play.proxy.ProxyProvider$P39" android:authorities="${applicationId}:ProxyProvider.p39" android:exported="false" android:process=":proxy.p39" />
         <activity android:name="org.waxmoon.play.proxy.AssistActivity$P40" android:exported="false" android:excludeFromRecents="true" android:theme="@android:style/Theme.Translucent.NoTitleBar" android:process=":proxy.p40" />
-        <provider android:name="org.waxmoon.play.proxy.ProxyProvider$P40" android:authorities="${applicationId}:ProxyProvider.p40" android:exported="true" android:process=":proxy.p40" />
+        <provider android:name="org.waxmoon.play.proxy.ProxyProvider$P40" android:authorities="${applicationId}:ProxyProvider.p40" android:exported="false" android:process=":proxy.p40" />
         <activity android:name="org.waxmoon.play.proxy.AssistActivity$P41" android:exported="false" android:excludeFromRecents="true" android:theme="@android:style/Theme.Translucent.NoTitleBar" android:process=":proxy.p41" />
-        <provider android:name="org.waxmoon.play.proxy.ProxyProvider$P41" android:authorities="${applicationId}:ProxyProvider.p41" android:exported="true" android:process=":proxy.p41" />
+        <provider android:name="org.waxmoon.play.proxy.ProxyProvider$P41" android:authorities="${applicationId}:ProxyProvider.p41" android:exported="false" android:process=":proxy.p41" />
         <activity android:name="org.waxmoon.play.proxy.AssistActivity$P42" android:exported="false" android:excludeFromRecents="true" android:theme="@android:style/Theme.Translucent.NoTitleBar" android:process=":proxy.p42" />
-        <provider android:name="org.waxmoon.play.proxy.ProxyProvider$P42" android:authorities="${applicationId}:ProxyProvider.p42" android:exported="true" android:process=":proxy.p42" />
+        <provider android:name="org.waxmoon.play.proxy.ProxyProvider$P42" android:authorities="${applicationId}:ProxyProvider.p42" android:exported="false" android:process=":proxy.p42" />
         <activity android:name="org.waxmoon.play.proxy.AssistActivity$P43" android:exported="false" android:excludeFromRecents="true" android:theme="@android:style/Theme.Translucent.NoTitleBar" android:process=":proxy.p43" />
-        <provider android:name="org.waxmoon.play.proxy.ProxyProvider$P43" android:authorities="${applicationId}:ProxyProvider.p43" android:exported="true" android:process=":proxy.p43" />
+        <provider android:name="org.waxmoon.play.proxy.ProxyProvider$P43" android:authorities="${applicationId}:ProxyProvider.p43" android:exported="false" android:process=":proxy.p43" />
         <activity android:name="org.waxmoon.play.proxy.AssistActivity$P44" android:exported="false" android:excludeFromRecents="true" android:theme="@android:style/Theme.Translucent.NoTitleBar" android:process=":proxy.p44" />
-        <provider android:name="org.waxmoon.play.proxy.ProxyProvider$P44" android:authorities="${applicationId}:ProxyProvider.p44" android:exported="true" android:process=":proxy.p44" />
+        <provider android:name="org.waxmoon.play.proxy.ProxyProvider$P44" android:authorities="${applicationId}:ProxyProvider.p44" android:exported="false" android:process=":proxy.p44" />
         <activity android:name="org.waxmoon.play.proxy.AssistActivity$P45" android:exported="false" android:excludeFromRecents="true" android:theme="@android:style/Theme.Translucent.NoTitleBar" android:process=":proxy.p45" />
-        <provider android:name="org.waxmoon.play.proxy.ProxyProvider$P45" android:authorities="${applicationId}:ProxyProvider.p45" android:exported="true" android:process=":proxy.p45" />
+        <provider android:name="org.waxmoon.play.proxy.ProxyProvider$P45" android:authorities="${applicationId}:ProxyProvider.p45" android:exported="false" android:process=":proxy.p45" />
         <activity android:name="org.waxmoon.play.proxy.AssistActivity$P46" android:exported="false" android:excludeFromRecents="true" android:theme="@android:style/Theme.Translucent.NoTitleBar" android:process=":proxy.p46" />
-        <provider android:name="org.waxmoon.play.proxy.ProxyProvider$P46" android:authorities="${applicationId}:ProxyProvider.p46" android:exported="true" android:process=":proxy.p46" />
+        <provider android:name="org.waxmoon.play.proxy.ProxyProvider$P46" android:authorities="${applicationId}:ProxyProvider.p46" android:exported="false" android:process=":proxy.p46" />
         <activity android:name="org.waxmoon.play.proxy.AssistActivity$P47" android:exported="false" android:excludeFromRecents="true" android:theme="@android:style/Theme.Translucent.NoTitleBar" android:process=":proxy.p47" />
-        <provider android:name="org.waxmoon.play.proxy.ProxyProvider$P47" android:authorities="${applicationId}:ProxyProvider.p47" android:exported="true" android:process=":proxy.p47" />
+        <provider android:name="org.waxmoon.play.proxy.ProxyProvider$P47" android:authorities="${applicationId}:ProxyProvider.p47" android:exported="false" android:process=":proxy.p47" />
         <activity android:name="org.waxmoon.play.proxy.AssistActivity$P48" android:exported="false" android:excludeFromRecents="true" android:theme="@android:style/Theme.Translucent.NoTitleBar" android:process=":proxy.p48" />
-        <provider android:name="org.waxmoon.play.proxy.ProxyProvider$P48" android:authorities="${applicationId}:ProxyProvider.p48" android:exported="true" android:process=":proxy.p48" />
+        <provider android:name="org.waxmoon.play.proxy.ProxyProvider$P48" android:authorities="${applicationId}:ProxyProvider.p48" android:exported="false" android:process=":proxy.p48" />
         <activity android:name="org.waxmoon.play.proxy.AssistActivity$P49" android:exported="false" android:excludeFromRecents="true" android:theme="@android:style/Theme.Translucent.NoTitleBar" android:process=":proxy.p49" />
-        <provider android:name="org.waxmoon.play.proxy.ProxyProvider$P49" android:authorities="${applicationId}:ProxyProvider.p49" android:exported="true" android:process=":proxy.p49" />
+        <provider android:name="org.waxmoon.play.proxy.ProxyProvider$P49" android:authorities="${applicationId}:ProxyProvider.p49" android:exported="false" android:process=":proxy.p49" />
     </application>
 </manifest>

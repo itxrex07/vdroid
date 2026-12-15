@@ -3,6 +3,11 @@
 
     <style name="Theme.Vdroidwaxmoon" parent="android:Theme.Material.Light.NoActionBar" />
 
+    <style name="Theme.Vdroidwaxmoon.GuestSplash" parent="Theme.Vdroidwaxmoon">
+        <item name="android:windowDisablePreview">true</item>
+        <item name="android:windowBackground">@drawable/bg_guest_splash</item>
+    </style>
+
     <style name="Theme.Vdroidwaxmoon.Translucent" parent="android:Theme.DeviceDefault.Light.NoActionBar">
         <item name="android:windowIsTranslucent">true</item>
         <item name="android:windowBackground">@android:color/transparent</item>

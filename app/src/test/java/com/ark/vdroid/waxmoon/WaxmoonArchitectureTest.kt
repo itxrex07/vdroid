@@ -1,24 +1,37 @@
 package com.ark.vdroid.waxmoon
 
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
+import android.os.Bundle
 import com.ark.vdroid.waxmoon.engine.AppEntry
 import com.ark.vdroid.waxmoon.engine.CloneResult
+import com.ark.vdroid.waxmoon.engine.EngineBootstrap
+import com.ark.vdroid.waxmoon.engine.EngineProviderRole
+import com.ark.vdroid.waxmoon.engine.GmsSignatureSpoof
 import com.ark.vdroid.waxmoon.engine.HostPackageSource
 import com.ark.vdroid.waxmoon.engine.MicroGFetcher
-import com.ark.vdroid.waxmoon.engine.MicroGManager
-import com.ark.vdroid.waxmoon.engine.ProcessReservation
+import com.ark.vdroid.waxmoon.engine.PersistentLog
+import com.ark.vdroid.waxmoon.engine.ProxyGuestCompat
 import com.ark.vdroid.waxmoon.engine.VirtualEngine
 import com.ark.vdroid.waxmoon.engine.WaxmoonRepository
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import java.io.ByteArrayInputStream
 import java.io.File
+import java.io.FileOutputStream
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 
 private class FakeVirtualEngine : VirtualEngine {
     var startAdminCalls = 0
@@ -28,7 +41,10 @@ private class FakeVirtualEngine : VirtualEngine {
     val uninstallCalls = mutableListOf<Triple<String, Int, String>>()
     val forceStopCalls = mutableListOf<String>()
     val clearDataCalls = mutableListOf<String>()
+    val launchCalls = mutableListOf<Pair<Intent, Int>>()
     var nextInstallResult = CloneResult(true, 1, "ok")
+    var nextLaunchIntent: Intent? = Intent("android.intent.action.MAIN")
+    var nextLaunchSlot: Int = 0
 
     override fun attachBase(context: Context) {}
     override fun onAppCreate() {}
@@ -68,9 +84,22 @@ private class FakeVirtualEngine : VirtualEngine {
         forceStopCalls += guestPackage
     }
 
-    override fun getLaunchIntent(guestPackage: String, userId: Int): Intent? = null
-    override suspend fun reserveProcess(userId: Int, launchIntent: Intent): ProcessReservation? = null
-    override fun launchIntent(launchIntent: Intent, userId: Int): Int = 0
+    override fun getLaunchIntent(guestPackage: String, userId: Int): Intent? = nextLaunchIntent
+
+    override suspend fun launchIntent(
+        launchIntent: Intent,
+        userId: Int,
+        launchAssist: (suspend (Intent) -> Unit)?
+    ): Int {
+        launchCalls += launchIntent to userId
+        return nextLaunchSlot
+    }
+
+    override fun onProviderCreate(role: EngineProviderRole, context: Context?) {}
+    override fun callProvider(role: EngineProviderRole, method: String, arg: String?, extras: Bundle?): Bundle? = null
+    override fun rewriteProxyUri(uri: Uri): Uri? = null
+    override fun onAssistCreate(activity: Activity) {}
+    override fun onAssistSlotCreate(activity: Activity) {}
 }
 
 private class FakeHostPackageSource(
@@ -81,7 +110,7 @@ private class FakeHostPackageSource(
     override val hostPackageName: String = "com.ark.vdroid.waxmoon"
     override fun resolveApkPath(packageName: String): String? = apks[packageName]
     override fun queryLaunchablePackages(): List<String> = launchable
-    override fun resolveAppEntry(packageName: String): AppEntry =
+    override fun resolveAppEntry(packageName: String, loadIcon: Boolean): AppEntry =
         AppEntry(packageName = packageName, label = packageName.substringAfterLast('.'), icon = null)
 }
 
@@ -139,7 +168,21 @@ class WaxmoonArchitectureTest {
     }
 
     @Test
-    fun microGManager_installsAndUpdatesStatus() = runBlocking {
+    fun repository_launchApp_delegatesLaunchThroughVirtualEngineSeam() = runBlocking {
+        val engine = FakeVirtualEngine().apply {
+            installed += WaxmoonRepository.GMS_PACKAGES
+            nextLaunchSlot = 3
+        }
+        val repo = WaxmoonRepository(engine, FakeHostPackageSource(tempFolder.root))
+
+        val res = repo.launchApp("com.example.app")
+        assertTrue(res.isSuccess)
+        assertEquals(3, res.getOrNull())
+        assertEquals(1, engine.launchCalls.size)
+    }
+
+    @Test
+    fun repository_installMicroG_andUpdatesStatus() = runBlocking {
         val dataRoot = tempFolder.newFolder("data")
         File(dataRoot, "rootfs/data/app-0").mkdirs()
         val microgDir = tempFolder.newFolder("microg")
@@ -150,22 +193,23 @@ class WaxmoonArchitectureTest {
             dataRootDir = dataRoot,
             apks = mapOf(WaxmoonRepository.PKG_GSF to "/system/priv-app/gsf.apk")
         )
-        val repo = WaxmoonRepository(engine, host)
         val fetcher = FakeMicroGFetcher()
-        val manager = MicroGManager(
-            repo,
-            microgDir,
-            fetcher
+        val repo = WaxmoonRepository(
+            engine = engine,
+            hostPackages = host,
+            microGCacheDir = microgDir,
+            microGFetcher = fetcher,
+            ioDispatcher = Dispatchers.Unconfined
         )
 
         val progress = mutableListOf<String>()
-        val result = manager.installMicroG(onProgress = { progress += it })
+        val result = repo.installMicroG(onProgress = { progress += it })
 
         assertTrue(result.isSuccess)
         assertEquals(2, fetcher.downloadCalls)
         assertTrue(File(microgDir, "installed.flag").exists())
 
-        val status = manager.getStatus()
+        val status = repo.getMicroGStatus()
         assertTrue(status.gmsInstalled)
         assertTrue(status.vendingInstalled)
         assertTrue(status.gsfInstalled)
@@ -174,7 +218,7 @@ class WaxmoonArchitectureTest {
     }
 
     @Test
-    fun shellController_openAndDismissPickerManagesInstallableApps() = runBlocking {
+    fun shellController_initialize_isIdempotentAndManagesPicker() = runBlocking {
         val dataRoot = tempFolder.newFolder("data2")
         val microgDir = tempFolder.newFolder("microg2")
         val engine = FakeVirtualEngine().apply {
@@ -185,20 +229,22 @@ class WaxmoonArchitectureTest {
             apks = mapOf("com.example.newapp" to "/data/app/newapp.apk"),
             launchable = listOf("com.example.newapp")
         )
-        val repo = WaxmoonRepository(engine, host)
-        val manager = MicroGManager(
-            repo,
-            microgDir,
-            FakeMicroGFetcher()
+        val repo = WaxmoonRepository(
+            engine = engine,
+            hostPackages = host,
+            microGCacheDir = microgDir,
+            microGFetcher = FakeMicroGFetcher(),
+            ioDispatcher = Dispatchers.Unconfined
         )
         val controller = ShellController(
             repo,
-            manager,
-            kotlinx.coroutines.CoroutineScope(Dispatchers.Unconfined),
+            CoroutineScope(Dispatchers.Unconfined),
             Dispatchers.Unconfined
         )
 
         controller.initialize()
+        controller.initialize()
+        assertEquals(1, engine.startAdminCalls)
         assertTrue(controller.state.value.engineReady)
         assertEquals(listOf("com.example.cloned"), controller.state.value.clonedApps.map { it.packageName })
 
@@ -226,7 +272,7 @@ class WaxmoonArchitectureTest {
             setLastModified(now - 1000L)
         }
 
-        com.ark.vdroid.waxmoon.engine.PersistentLog.pruneExpired(dir, now, ttl)
+        PersistentLog.pruneExpired(dir, now, ttl)
 
         assertFalse(expired.exists())
         assertTrue(fresh.exists())
@@ -237,8 +283,209 @@ class WaxmoonArchitectureTest {
         val info = android.content.pm.PackageInfo().apply {
             packageName = "com.example.other"
         }
-        com.ark.vdroid.waxmoon.engine.GmsSignatureSpoof.applyToPackageInfo(info)
+        GmsSignatureSpoof.applyToPackageInfo(info)
         assertEquals("com.example.other", info.packageName)
-        assertEquals(null, com.ark.vdroid.waxmoon.engine.GmsSignatureSpoof.matchesCertificate("com.example.other", ByteArray(4), 1))
+        assertEquals(null, GmsSignatureSpoof.matchesCertificate("com.example.other", ByteArray(4), 1))
+    }
+
+    @Test
+    fun repository_ensureGmsReady_retriesAfterFailure() {
+        val engine = FakeVirtualEngine().apply {
+            nextInstallResult = CloneResult(false, -110, "disk full")
+        }
+        val host = FakeHostPackageSource(
+            dataRootDir = tempFolder.root,
+            apks = mapOf(WaxmoonRepository.PKG_GMS to "/system/priv-app/gms.apk")
+        )
+        val repo = WaxmoonRepository(engine, host)
+
+        repo.ensureGmsReady()
+        assertEquals(1, engine.installCalls.size)
+
+        engine.nextInstallResult = CloneResult(true, 1, "ok")
+        repo.ensureGmsReady()
+        assertEquals(2, engine.installCalls.size)
+        assertTrue(WaxmoonRepository.PKG_GMS in engine.installed)
+    }
+
+    @Test
+    fun repository_forceDownloadRedownloadsExistingApks() = runBlocking {
+        val dataRoot = tempFolder.newFolder("data3")
+        File(dataRoot, "rootfs/data/app-0").mkdirs()
+        val microgDir = tempFolder.newFolder("microg3")
+        val engine = FakeVirtualEngine()
+        val fetcher = FakeMicroGFetcher()
+        val repo = WaxmoonRepository(
+            engine = engine,
+            hostPackages = FakeHostPackageSource(dataRoot),
+            microGCacheDir = microgDir,
+            microGFetcher = fetcher,
+            ioDispatcher = Dispatchers.Unconfined
+        )
+
+        assertTrue(repo.installMicroG(onProgress = {}).isSuccess)
+        assertEquals(2, fetcher.downloadCalls)
+
+        assertTrue(repo.installMicroG(forceDownload = true, onProgress = {}).isSuccess)
+        assertEquals(4, fetcher.downloadCalls)
+    }
+
+    @Test
+    fun shellController_emitsErrorMessageWhenForceStopThrows() = runBlocking {
+        val dataRoot = tempFolder.newFolder("data4")
+        val throwingEngine = object : VirtualEngine by FakeVirtualEngine() {
+            override fun startAdmin(): Boolean = true
+            override fun listInstalledPackages(userId: Int): Set<String> = emptySet()
+            override fun forceStop(guestPackage: String, userId: Int) {
+                error("boom")
+            }
+        }
+        val repo = WaxmoonRepository(throwingEngine, FakeHostPackageSource(dataRoot))
+        val controller = ShellController(
+            repo,
+            CoroutineScope(Dispatchers.Unconfined),
+            Dispatchers.Unconfined
+        )
+
+        val msgs = mutableListOf<String>()
+        val job = launch(Dispatchers.Unconfined) {
+            controller.messages.collect { msgs += it }
+        }
+        try {
+            controller.forceStop(AppEntry("com.example.app", "App", null))
+            assertTrue(msgs.any { it.contains("Stop failed: boom") })
+        } finally {
+            job.cancel()
+        }
+    }
+
+    @Test
+    fun repository_installHostPlayStore_clearsMicroGFlag() = runBlocking {
+        val dataRoot = tempFolder.newFolder("data5")
+        File(dataRoot, "rootfs/data/app-0").mkdirs()
+        val microgDir = tempFolder.newFolder("microg5")
+        val engine = FakeVirtualEngine()
+        val host = FakeHostPackageSource(
+            dataRootDir = dataRoot,
+            apks = mapOf(WaxmoonRepository.PKG_VENDING to "/system/priv-app/Phonesky.apk")
+        )
+        val repo = WaxmoonRepository(
+            engine = engine,
+            hostPackages = host,
+            microGCacheDir = microgDir,
+            microGFetcher = FakeMicroGFetcher(),
+            ioDispatcher = Dispatchers.Unconfined
+        )
+
+        assertTrue(repo.installMicroG(onProgress = {}).isSuccess)
+        assertTrue(repo.getMicroGStatus().isMicroG)
+
+        assertTrue(repo.installHostPlayStore(onProgress = {}).isSuccess)
+        assertFalse(repo.getMicroGStatus().isMicroG)
+        assertFalse(File(microgDir, "installed.flag").exists())
+    }
+
+    @Test
+    fun repository_cloneApp_failsWhenAdminNotReady() {
+        val engine = object : VirtualEngine by FakeVirtualEngine() {
+            override fun startAdmin(): Boolean = false
+        }
+        val host = FakeHostPackageSource(
+            dataRootDir = tempFolder.root,
+            apks = mapOf("com.example.app" to "/data/app/example.apk")
+        )
+        val repo = WaxmoonRepository(engine, host)
+
+        val res = repo.cloneApp("com.example.app")
+        assertFalse(res.success)
+        assertEquals(-111, res.code)
+    }
+
+    @Test
+    fun shellController_cloneApp_resetsLoadingAndEmitsErrorOnThrow() = runBlocking {
+        val dataRoot = tempFolder.newFolder("data6")
+        val throwingEngine = object : VirtualEngine by FakeVirtualEngine() {
+            override fun startAdmin(): Boolean = true
+            override fun listInstalledPackages(userId: Int): Set<String> = emptySet()
+            override fun installPackage(
+                hostPackage: String,
+                apkPath: String,
+                replaceExisting: Boolean,
+                userId: Int
+            ): CloneResult {
+                error("install boom")
+            }
+        }
+        val host = FakeHostPackageSource(
+            dataRootDir = dataRoot,
+            apks = mapOf("com.example.app" to "/data/app/example.apk")
+        )
+        val repo = WaxmoonRepository(throwingEngine, host, ioDispatcher = Dispatchers.Unconfined)
+        val controller = ShellController(
+            repo,
+            CoroutineScope(Dispatchers.Unconfined),
+            Dispatchers.Unconfined
+        )
+
+        val msgs = mutableListOf<String>()
+        val job = launch(Dispatchers.Unconfined) {
+            controller.messages.collect { msgs += it }
+        }
+        try {
+            controller.cloneApp(AppEntry("com.example.app", "Example", null))
+            assertFalse(controller.state.value.loading)
+            assertTrue(msgs.any { it.contains("Clone failed: install boom") })
+        } finally {
+            job.cancel()
+        }
+    }
+
+    @Test
+    fun engineBootstrap_extractLibs_filtersByAbiAndBlocksZipSlip() {
+        val jar = tempFolder.newFile("engine.jar")
+        ZipOutputStream(FileOutputStream(jar)).use { zos ->
+            zos.putNextEntry(ZipEntry("lib/arm64-v8a/libtest.so"))
+            zos.write(byteArrayOf(1, 2, 3))
+            zos.closeEntry()
+            zos.putNextEntry(ZipEntry("lib/armeabi-v7a/libtest.so"))
+            zos.write(byteArrayOf(4, 5, 6))
+            zos.closeEntry()
+        }
+        val outDir = tempFolder.newFolder("slot")
+        EngineBootstrap.extractLibs(jar, outDir, "arm64-v8a")
+
+        assertTrue(File(outDir, "lib/arm64-v8a/libtest.so").exists())
+        assertFalse(File(outDir, "lib/armeabi-v7a/libtest.so").exists())
+
+        val evilJar = tempFolder.newFile("evil.jar")
+        ZipOutputStream(FileOutputStream(evilJar)).use { zos ->
+            zos.putNextEntry(ZipEntry("lib/arm64-v8a/../../../escape.so"))
+            zos.write(byteArrayOf(9))
+            zos.closeEntry()
+        }
+        val evilOut = tempFolder.newFolder("evil_slot")
+        var threw = false
+        try {
+            EngineBootstrap.extractLibs(evilJar, evilOut, "arm64-v8a")
+        } catch (_: SecurityException) {
+            threw = true
+        }
+        assertTrue(threw)
+    }
+
+    @Test
+    fun engineBootstrap_xorDecrypt_decodesBytes() {
+        val target = tempFolder.newFile("decoded.bin")
+        val encrypted = byteArrayOf(0x40, 0x41, 0x42) // xor 1 -> 0x41, 0x40, 0x43
+        EngineBootstrap.xorDecrypt(ByteArrayInputStream(encrypted), target)
+        assertEquals(listOf<Byte>(0x41, 0x40, 0x43), target.readBytes().toList())
+    }
+
+    @Test
+    fun proxyGuestCompat_parseCheckinAndroidId_extractsNumericId() {
+        val xml = tempFolder.newFile("checkin.xml")
+        xml.writeText("""<map><long name="androidId" value="389102938471" /></map>""")
+        assertEquals("389102938471", ProxyGuestCompat.parseCheckinAndroidId(xml))
+        assertNull(ProxyGuestCompat.parseCheckinAndroidId(File(tempFolder.root, "missing.xml")))
     }
 }

@@ -38,14 +38,18 @@ object PersistentLog {
     @Volatile
     private var writerStarted = false
 
+    @Volatile
+    private var crashHookInstalled = false
+
+    private val fileWriteLock = Any()
+
     fun init(context: Context, ttlMs: Long = DEFAULT_TTL_MS) {
-        val dir = File(context.filesDir, LOG_DIR).apply { mkdirs() }
+        val dir = File(context.filesDir, LOG_DIR)
         logDir = dir
         val proc = runCatching { Application.getProcessName() }.getOrNull().orEmpty()
         procTag = proc.substringAfter(':', "main").ifEmpty { "main" }
 
-        pruneExpired(dir, System.currentTimeMillis(), ttlMs)
-        startWriterIfNeeded()
+        startWriterIfNeeded(dir, ttlMs)
         installCrashHook()
     }
 
@@ -83,12 +87,16 @@ object PersistentLog {
         queue.offer(line)
     }
 
-    private fun startWriterIfNeeded() {
+    private fun startWriterIfNeeded(initDir: File, ttlMs: Long) {
         if (writerStarted) return
         synchronized(this) {
             if (writerStarted) return
             writerStarted = true
             val t = Thread({
+                runCatching {
+                    initDir.mkdirs()
+                    pruneExpired(initDir, System.currentTimeMillis(), ttlMs)
+                }
                 while (true) {
                     val first = try {
                         queue.take()
@@ -98,13 +106,19 @@ object PersistentLog {
                     val dir = logDir ?: continue
                     val file = File(dir, "waxmoon-${dayFormat.get()?.format(Date())}.log")
                     runCatching {
-                        BufferedOutputStream(FileOutputStream(file, true), 16 * 1024).use { out ->
-                            out.write(first.toByteArray())
-                            while (true) {
-                                val next = queue.poll() ?: break
-                                out.write(next.toByteArray())
+                        synchronized(fileWriteLock) {
+                            dir.mkdirs()
+                            FileOutputStream(file, true).use { fos ->
+                                fos.channel.lock().use {
+                                    val out = BufferedOutputStream(fos, 16 * 1024)
+                                    out.write(first.toByteArray())
+                                    while (true) {
+                                        val next = queue.poll() ?: break
+                                        out.write(next.toByteArray())
+                                    }
+                                    out.flush()
+                                }
                             }
-                            out.flush()
                         }
                     }
                 }
@@ -114,18 +128,36 @@ object PersistentLog {
     }
 
     private fun installCrashHook() {
-        val prev = Thread.getDefaultUncaughtExceptionHandler()
-        Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
-            val dir = logDir
-            if (dir != null) {
-                runCatching {
-                    val file = File(dir, "waxmoon-${dayFormat.get()?.format(Date())}.log")
-                    val ts = lineTimeFormat.get()?.format(Date()) ?: ""
-                    val msg = "$ts [$procTag] FATAL/${thread.name}: ${Log.getStackTraceString(throwable)}\n"
-                    FileOutputStream(file, true).use { it.write(msg.toByteArray()) }
+        if (crashHookInstalled) return
+        synchronized(this) {
+            if (crashHookInstalled) return
+            crashHookInstalled = true
+            val prev = Thread.getDefaultUncaughtExceptionHandler()
+            Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+                val dir = logDir
+                if (dir != null) {
+                    runCatching {
+                        dir.mkdirs()
+                        val file = File(dir, "waxmoon-${dayFormat.get()?.format(Date())}.log")
+                        val ts = lineTimeFormat.get()?.format(Date()) ?: ""
+                        val msg = "$ts [$procTag] FATAL/${thread.name}: ${Log.getStackTraceString(throwable)}\n"
+                        synchronized(fileWriteLock) {
+                            FileOutputStream(file, true).use { fos ->
+                                fos.channel.lock().use {
+                                    val out = BufferedOutputStream(fos, 16 * 1024)
+                                    while (true) {
+                                        val queued = queue.poll() ?: break
+                                        out.write(queued.toByteArray())
+                                    }
+                                    out.write(msg.toByteArray())
+                                    out.flush()
+                                }
+                            }
+                        }
+                    }
                 }
+                prev?.uncaughtException(thread, throwable)
             }
-            prev?.uncaughtException(thread, throwable)
         }
     }
 }

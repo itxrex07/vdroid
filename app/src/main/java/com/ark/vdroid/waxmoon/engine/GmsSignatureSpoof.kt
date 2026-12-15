@@ -10,6 +10,7 @@ import android.content.pm.SigningInfo
 import android.os.Build
 import android.os.Process
 import java.lang.reflect.InvocationHandler
+import java.lang.reflect.InvocationTargetException
 import java.lang.reflect.Method
 import java.lang.reflect.Proxy
 import java.security.MessageDigest
@@ -19,13 +20,12 @@ import java.security.MessageDigest
  * package signatures in `:proxy.*` processes when microG is active, so Google apps
  * (such as YouTube) pass `GooglePlayServicesUtil` signature verification.
  */
-object GmsSignatureSpoof {
+internal object GmsSignatureSpoof {
     private const val TAG = "GmsSigSpoof"
-    private val TARGET_PACKAGES = setOf(
-        WaxmoonRepository.PKG_GMS,
-        WaxmoonRepository.PKG_VENDING,
-        WaxmoonRepository.PKG_GSF
-    )
+    private const val PKG_GMS = "com.google.android.gms"
+    private const val PKG_VENDING = "com.android.vending"
+    private const val PKG_GSF = "com.google.android.gsf"
+    private val TARGET_PACKAGES = setOf(PKG_GMS, PKG_VENDING, PKG_GSF)
 
     private class SpoofData(
         val signatures: Array<Signature>?,
@@ -40,9 +40,6 @@ object GmsSignatureSpoof {
 
     @Volatile
     private var captured: Map<String, SpoofData> = emptyMap()
-
-    @Volatile
-    private var installed = false
 
     @Suppress("DEPRECATION")
     fun captureHostSignatures(context: Context) {
@@ -156,11 +153,6 @@ object GmsSignatureSpoof {
                     }?.invoke(cache)
                 }
             }
-            runCatching {
-                val picCls = Class.forName("android.app.PropertyInvalidatedCache")
-                picCls.getMethod("invalidateCache", String::class.java)
-                    .invoke(null, "cache_key.package_info")
-            }
         }
     }
 
@@ -175,10 +167,15 @@ object GmsSignatureSpoof {
             info.signingInfo = data.signingInfo
         }
         if (data.longVersionCode > 0L) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && info.longVersionCode < data.longVersionCode) {
-                info.setLongVersionCode(data.longVersionCode)
-            } else if (info.versionCode < data.longVersionCode.toInt()) {
-                info.versionCode = data.longVersionCode.toInt()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                if (info.longVersionCode < data.longVersionCode) {
+                    info.setLongVersionCode(data.longVersionCode)
+                }
+            } else {
+                @Suppress("DEPRECATION")
+                if (info.versionCode < data.longVersionCode.toInt()) {
+                    info.versionCode = data.longVersionCode.toInt()
+                }
             }
         }
     }
@@ -192,7 +189,15 @@ object GmsSignatureSpoof {
 
     internal fun matchesCertificate(packageName: String?, cert: ByteArray?, type: Int): Boolean? {
         if (packageName == null || cert == null) return null
-        if (packageName == WaxmoonRepository.PKG_GMS) {
+        val data = captured[packageName]
+        if (data != null) {
+            return when (type) {
+                PackageManager.CERT_INPUT_RAW_X509 -> data.rawCerts.any { it.contentEquals(cert) }
+                PackageManager.CERT_INPUT_SHA256 -> data.sha256Certs.any { it.contentEquals(cert) }
+                else -> null
+            }
+        }
+        if (packageName == PKG_GMS) {
             val digest = when (type) {
                 PackageManager.CERT_INPUT_SHA256 -> cert
                 PackageManager.CERT_INPUT_RAW_X509 -> MessageDigest.getInstance("SHA-256").digest(cert)
@@ -200,12 +205,7 @@ object GmsSignatureSpoof {
             }
             if (digest != null) return digest.contentEquals(DEFAULT_GMS_SHA256)
         }
-        val data = captured[packageName] ?: return null
-        return when (type) {
-            PackageManager.CERT_INPUT_RAW_X509 -> data.rawCerts.any { it.contentEquals(cert) }
-            PackageManager.CERT_INPUT_SHA256 -> data.sha256Certs.any { it.contentEquals(cert) }
-            else -> null
-        }
+        return null
     }
 
     private class SpoofHandler(private val delegate: Any) : InvocationHandler {
@@ -229,10 +229,14 @@ object GmsSignatureSpoof {
                 }
             }
 
-            val result = if (args == null) {
-                method.invoke(delegate)
-            } else {
-                method.invoke(delegate, *args)
+            val result = try {
+                if (args == null) {
+                    method.invoke(delegate)
+                } else {
+                    method.invoke(delegate, *args)
+                }
+            } catch (e: InvocationTargetException) {
+                throw e.targetException ?: e
             }
 
             if (result is PackageInfo) {

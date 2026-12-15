@@ -11,6 +11,7 @@ import android.view.Gravity
 import android.widget.FrameLayout
 import android.widget.ProgressBar
 import com.ark.vdroid.waxmoon.engine.DexWaxmoonEngine
+import com.ark.vdroid.waxmoon.engine.VirtualEngine
 import com.ark.vdroid.waxmoon.engine.PersistentLog
 
 open class ProxyActivity : Activity() {
@@ -37,7 +38,29 @@ class ProxyCredentialActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (savedInstanceState != null && savedInstanceState.containsKey(KEY_RECEIVER)) {
+            @Suppress("DEPRECATION")
+            pendingReceiver = if (android.os.Build.VERSION.SDK_INT >= 33) {
+                savedInstanceState.getParcelable(KEY_RECEIVER, android.os.ResultReceiver::class.java)
+            } else {
+                savedInstanceState.getParcelable(KEY_RECEIVER)
+            }
+            pendingToken = savedInstanceState.getBinder(KEY_TOKEN)
+            pendingProviderId = savedInstanceState.getString(KEY_PROVIDER_ID)
+            pendingEntryKey = savedInstanceState.getString(KEY_ENTRY_KEY)
+            pendingEntrySubkey = savedInstanceState.getString(KEY_ENTRY_SUBKEY)
+            return
+        }
         handleCredentialIntent(intent)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        pendingReceiver?.let { outState.putParcelable(KEY_RECEIVER, it) }
+        outState.putBinder(KEY_TOKEN, pendingToken)
+        outState.putString(KEY_PROVIDER_ID, pendingProviderId)
+        outState.putString(KEY_ENTRY_KEY, pendingEntryKey)
+        outState.putString(KEY_ENTRY_SUBKEY, pendingEntrySubkey)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -155,9 +178,12 @@ class ProxyCredentialActivity : Activity() {
                     try {
                         data.writeInterfaceToken(desc)
                         data.writeStrongBinder(activityToken)
-                        targetBinder.transact(3, data, reply, 0)
-                        reply.readException()
-                        if (reply.readInt() != 0) android.app.PendingIntent.CREATOR.createFromParcel(reply) else null
+                        if (targetBinder.transact(3, data, reply, 0)) {
+                            reply.readException()
+                            if (reply.readInt() != 0) android.app.PendingIntent.CREATOR.createFromParcel(reply) else null
+                        } else {
+                            null
+                        }
                     } finally {
                         reply.recycle()
                         data.recycle()
@@ -290,6 +316,11 @@ class ProxyCredentialActivity : Activity() {
 
     companion object {
         private const val REQUEST_CODE_ENTRY = 4101
+        private const val KEY_RECEIVER = "pending_receiver"
+        private const val KEY_TOKEN = "pending_token"
+        private const val KEY_PROVIDER_ID = "pending_provider_id"
+        private const val KEY_ENTRY_KEY = "pending_entry_key"
+        private const val KEY_ENTRY_SUBKEY = "pending_entry_subkey"
     }
 }
 
@@ -307,7 +338,8 @@ class AssistActivity : Activity() {
             )
         )
         setContentView(root)
-        DexWaxmoonEngine.onAssistCreate(this)
+        val engine: VirtualEngine = DexWaxmoonEngine
+        engine.onAssistCreate(this)
     }
 
     open class BaseSlot : Activity() {
@@ -317,7 +349,8 @@ class AssistActivity : Activity() {
                 setResult(RESULT_OK)
                 finish()
             } else {
-                DexWaxmoonEngine.onAssistSlotCreate(this)
+                val engine: VirtualEngine = DexWaxmoonEngine
+                engine.onAssistSlotCreate(this)
             }
         }
     }

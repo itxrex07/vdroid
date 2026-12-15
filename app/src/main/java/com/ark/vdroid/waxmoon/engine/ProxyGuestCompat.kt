@@ -1,0 +1,160 @@
+package com.ark.vdroid.waxmoon.engine
+
+import android.annotation.SuppressLint
+import android.app.Application
+import android.content.AttributionSource
+import android.content.Context
+import android.content.ContextWrapper
+import android.database.sqlite.SQLiteDatabase
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.Process
+import java.io.File
+import java.io.RandomAccessFile
+
+/**
+ * Deep `:proxy.*` guest compatibility module.
+ * Owns host signature capture, `android_id` seeding (`checkin.xml` -> `sk0` & `gservices.db`),
+ * `IPackageManager` spoofing ([GmsSignatureSpoof]), `AttributionSource` alignment, and OkHttp startup.
+ */
+object ProxyGuestCompat {
+    private const val TAG = "ProxyGuestCompat"
+    private const val HOST_APP_CLASS = "com.ark.vdroid.waxmoon.WaxmoonApplication"
+    private val ANDROID_ID_REGEX = Regex("androidId\" value=\"(\\d+)\"")
+
+    fun onProxyAttachBase(context: Context, engineLoader: ClassLoader?) {
+        GmsSignatureSpoof.captureHostSignatures(context)
+        File(context.cacheDir, "profiles").mkdirs()
+        seedVirtualAndroidId(context.dataDir, engineLoader)
+    }
+
+    fun onProxyAppCreate(hostPackageName: String) {
+        GmsSignatureSpoof.installIfProxy()
+        scheduleGuestStartupFix(hostPackageName)
+    }
+
+    internal fun parseCheckinAndroidId(checkinXml: File): String? {
+        if (!checkinXml.exists()) return null
+        return runCatching {
+            ANDROID_ID_REGEX.find(checkinXml.readText())?.groupValues?.get(1)
+        }.getOrNull()
+    }
+
+    private fun seedVirtualAndroidId(dataDir: File, engineLoader: ClassLoader?) {
+        val gmsRoot = File(dataDir, "rootfs/data/user/0/com.google.android.gms")
+        val id = parseCheckinAndroidId(File(gmsRoot, "shared_prefs/checkin.xml")) ?: return
+        runCatching {
+            val cls = (engineLoader ?: return).loadClass("org.waxmoon.engine.sk0")
+            val inst = cls.getDeclaredField("f").get(null)
+            cls.getMethod("c", Integer.TYPE, Integer.TYPE, String::class.java, String::class.java)
+                .invoke(inst, 0, 1, "android_id", id)
+            PersistentLog.i(TAG, "Seeded virtual Settings.Secure android_id=$id")
+        }.onFailure { PersistentLog.w(TAG, "Seed virtual android_id failed", it) }
+
+        runCatching {
+            val dbFile = File(gmsRoot, "databases/gservices.db")
+            val idMarker = File(gmsRoot, "databases/.android_id_seeded")
+            if (dbFile.exists() && idMarker.exists() && runCatching { idMarker.readText().trim() }.getOrNull() == id) {
+                return@runCatching
+            }
+            dbFile.parentFile?.mkdirs()
+            val lockFile = File(gmsRoot, "databases/.gservices.lock")
+            RandomAccessFile(lockFile, "rw").use { raf ->
+                raf.channel.lock().use {
+                    SQLiteDatabase.openOrCreateDatabase(dbFile, null).use { db ->
+                        db.execSQL("CREATE TABLE IF NOT EXISTS main (name TEXT PRIMARY KEY, value TEXT)")
+                        db.execSQL("CREATE TABLE IF NOT EXISTS overrides (name TEXT PRIMARY KEY, value TEXT)")
+                        db.execSQL("CREATE TABLE IF NOT EXISTS saved_system (name TEXT PRIMARY KEY, value TEXT)")
+                        db.execSQL("CREATE TABLE IF NOT EXISTS saved_secure (name TEXT PRIMARY KEY, value TEXT)")
+                        db.version = 3
+                        db.execSQL("INSERT OR REPLACE INTO main(name, value) VALUES('android_id', ?)", arrayOf(id))
+                    }
+                    idMarker.writeText(id)
+                }
+            }
+            PersistentLog.i(TAG, "Seeded GServices android_id=$id")
+        }.onFailure { PersistentLog.w(TAG, "Seed GServices android_id failed", it) }
+    }
+
+    private fun scheduleGuestStartupFix(hostPkg: String) {
+        val handler = Handler(Looper.getMainLooper())
+        var attempts = 0
+        val runnable = object : Runnable {
+            override fun run() {
+                if (applyForGuestApplications(hostPkg) || ++attempts >= 25) return
+                handler.postDelayed(this, 200L)
+            }
+        }
+        handler.post(runnable)
+    }
+
+    private fun applyForGuestApplications(hostPackageName: String): Boolean {
+        return runCatching {
+            val atCls = Class.forName("android.app.ActivityThread")
+            val at = atCls.getMethod("currentActivityThread").invoke(null) ?: return false
+            val appsField = atCls.getDeclaredField("mAllApplications").apply { isAccessible = true }
+            @Suppress("UNCHECKED_CAST")
+            val apps = appsField.get(at) as? List<Application> ?: return false
+            var foundGuest = false
+            for (app in apps) {
+                if (app.javaClass.name == HOST_APP_CLASS) continue
+                foundGuest = true
+                GmsSignatureSpoof.installIfProxy(app)
+                alignContextIdentity(app, hostPackageName)
+                initOkHttpAndStartup(app)
+            }
+            foundGuest
+        }.getOrDefault(false)
+    }
+
+    @SuppressLint("PrivateApi")
+    private fun alignContextIdentity(app: Application, hostPackageName: String) {
+        val guestPkg = app.packageName
+        if (guestPkg.isNullOrBlank() || guestPkg == hostPackageName) return
+        val base = (app as? ContextWrapper)?.baseContext ?: return
+        runCatching {
+            val cls = base.javaClass
+            runCatching {
+                val opField = cls.getDeclaredField("mOpPackageName").apply { isAccessible = true }
+                if (opField.get(base) == hostPackageName) {
+                    opField.set(base, guestPkg)
+                }
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                runCatching {
+                    val attrField = cls.getDeclaredField("mAttributionSource").apply { isAccessible = true }
+                    val current = attrField.get(base) as? AttributionSource
+                    if (current != null && current.packageName == hostPackageName) {
+                        val updated = AttributionSource.Builder(Process.myUid())
+                            .setPackageName(guestPkg)
+                            .setAttributionTag(current.attributionTag)
+                            .setNext(current.next)
+                            .build()
+                        attrField.set(base, updated)
+                        PersistentLog.i(TAG, "Aligned AttributionSource for $guestPkg")
+                    }
+                }
+            }
+        }
+    }
+
+    private fun initOkHttpAndStartup(app: Application) {
+        val cl = app.classLoader
+        val okHttpInited = runCatching {
+            val okHttpCls = Class.forName("okhttp3.OkHttp", false, cl)
+            val instance = okHttpCls.getField("INSTANCE").get(null)
+            okHttpCls.getMethod("initialize", Context::class.java).invoke(instance, app)
+            true
+        }.getOrDefault(false)
+        val platformInited = runCatching {
+            val initCls = Class.forName("okhttp3.internal.platform.PlatformInitializer", true, cl)
+            val inst = initCls.getDeclaredConstructor().apply { isAccessible = true }.newInstance()
+            initCls.getMethod("create", Context::class.java).invoke(inst, app)
+            true
+        }.getOrDefault(false)
+        if (okHttpInited || platformInited) {
+            PersistentLog.i(TAG, "Startup shim for ${app.packageName}: okHttp=$okHttpInited platform=$platformInited")
+        }
+    }
+}

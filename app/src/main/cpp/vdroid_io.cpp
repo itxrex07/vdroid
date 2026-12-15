@@ -36,7 +36,7 @@ size_t g_host_data_prefix1_len = 0;
 char g_host_data_prefix2[320] = {0}; // /data/data/<host>/
 size_t g_host_data_prefix2_len = 0;
 char g_host_profiles_prefix[340] = {0}; // /data/user/0/<host>/cache/profiles/
-volatile bool g_initialized = false;
+std::atomic<bool> g_initialized{false};
 
 thread_local int t_in_hook = 0;
 
@@ -131,12 +131,13 @@ size_t extract_src_prefix_len(const char* path) {
     return 0;
 }
 
-static void ensure_parent_dirs(const char* file_path) {
+static void ensure_parent_dirs(const char* file_path, size_t start_offset) {
     char tmp[PATH_MAX];
     size_t len = strlen(file_path);
     if (len == 0 || len >= sizeof(tmp)) return;
     memcpy(tmp, file_path, len + 1);
-    for (char* p = tmp + 1; *p; ++p) {
+    size_t i = (start_offset > 1 && start_offset < len) ? start_offset : 1;
+    for (char* p = tmp + i; *p; ++p) {
         if (*p == '/') {
             *p = '\0';
             mkdir(tmp, 0700);
@@ -145,12 +146,63 @@ static void ensure_parent_dirs(const char* file_path) {
     }
 }
 
+static pthread_key_t g_jni_detach_key;
+static pthread_once_t g_jni_key_once = PTHREAD_ONCE_INIT;
+
+static void detach_current_thread(void* vm_ptr) {
+    auto* vm = static_cast<JavaVM*>(vm_ptr);
+    if (vm) vm->DetachCurrentThread();
+}
+
+static void init_jni_detach_key() {
+    pthread_key_create(&g_jni_detach_key, detach_current_thread);
+}
+
+static JNIEnv* get_jni_env(JavaVM* vm) {
+    if (!vm) return nullptr;
+    JNIEnv* env = nullptr;
+    jint rc = vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6);
+    if (rc == JNI_OK) return env;
+    if (rc == JNI_EDETACHED) {
+        if (vm->AttachCurrentThread(&env, nullptr) == JNI_OK) {
+            pthread_once(&g_jni_key_once, init_jni_detach_key);
+            pthread_setspecific(g_jni_detach_key, vm);
+            return env;
+        }
+    }
+    return nullptr;
+}
+
+static jstring utf8_to_jstring(JNIEnv* env, const char* s) {
+    if (!s) return nullptr;
+    bool ascii = true;
+    size_t len = 0;
+    for (const unsigned char* p = reinterpret_cast<const unsigned char*>(s); *p; ++p, ++len) {
+        if (*p >= 0x80) ascii = false;
+    }
+    if (ascii) return env->NewStringUTF(s);
+    jbyteArray bytes = env->NewByteArray(static_cast<jsize>(len));
+    if (!bytes) return nullptr;
+    env->SetByteArrayRegion(bytes, 0, static_cast<jsize>(len), reinterpret_cast<const jbyte*>(s));
+    jclass str_cls = env->FindClass("java/lang/String");
+    jmethodID ctor = str_cls ? env->GetMethodID(str_cls, "<init>", "([BLjava/lang/String;)V") : nullptr;
+    jstring charset = ctor ? env->NewStringUTF("UTF-8") : nullptr;
+    jstring res = (str_cls && ctor && charset)
+        ? static_cast<jstring>(env->NewObject(str_cls, ctor, bytes, charset))
+        : nullptr;
+    if (charset) env->DeleteLocalRef(charset);
+    if (str_cls) env->DeleteLocalRef(str_cls);
+    env->DeleteLocalRef(bytes);
+    return res;
+}
+
 // Translates virtual path -> physical path into out_buf. Returns out_buf if translated, else path.
 const char* translate_path(const char* path, char* out_buf, size_t out_size) {
-    if (!g_initialized || !g_vm || !g_jclass || !g_gnp_mid) return path;
+    if (!g_initialized.load(std::memory_order_acquire) || !g_vm || !g_jclass || !g_gnp_mid) return path;
     if (path && g_host_profiles_prefix[0] && strncmp(path, "/data/misc/profiles/", 20) == 0) {
-        snprintf(out_buf, out_size, "%s%s", g_host_profiles_prefix, path + 20);
-        ensure_parent_dirs(out_buf);
+        int n = snprintf(out_buf, out_size, "%s%s", g_host_profiles_prefix, path + 20);
+        if (n < 0 || static_cast<size_t>(n) >= out_size) return path;
+        ensure_parent_dirs(out_buf, strlen(g_host_profiles_prefix));
         return out_buf;
     }
     if (should_skip_path(path)) return path;
@@ -160,19 +212,20 @@ const char* translate_path(const char* path, char* out_buf, size_t out_size) {
     for (int i = 0; i < count; ++i) {
         size_t slen = g_prefix_cache[i].src_len;
         if (strncmp(path, g_prefix_cache[i].src, slen) == 0) {
-            snprintf(out_buf, out_size, "%s%s", g_prefix_cache[i].dst, path + slen);
-            return out_buf;
+            int n = snprintf(out_buf, out_size, "%s%s", g_prefix_cache[i].dst, path + slen);
+            return (n >= 0 && static_cast<size_t>(n) < out_size) ? out_buf : path;
         }
         if (slen > 1 && strncmp(path, g_prefix_cache[i].src, slen - 1) == 0 && path[slen - 1] == '\0') {
-            snprintf(out_buf, out_size, "%s", g_prefix_cache[i].dst);
+            int n = snprintf(out_buf, out_size, "%s", g_prefix_cache[i].dst);
+            if (n < 0 || static_cast<size_t>(n) >= out_size) return path;
             size_t dlen = strlen(out_buf);
             if (dlen > 1 && out_buf[dlen - 1] == '/') out_buf[dlen - 1] = '\0';
             return out_buf;
         }
     }
 
-    JNIEnv* env = nullptr;
-    if (g_vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK || !env) {
+    JNIEnv* env = get_jni_env(g_vm);
+    if (!env) {
         return path;
     }
 
@@ -180,7 +233,10 @@ const char* translate_path(const char* path, char* out_buf, size_t out_size) {
     const char* query_path = path;
     bool appended_slash = false;
     if (extract_src_prefix_len(path) == 0 &&
-        (strncmp(path, "/data/user/", 11) == 0 || strncmp(path, "/data/data/", 11) == 0)) {
+        (strncmp(path, "/data/user/", 11) == 0 ||
+         strncmp(path, "/data/user_de/", 14) == 0 ||
+         strncmp(path, "/data/data/", 11) == 0 ||
+         strncmp(path, "/storage/emulated/", 18) == 0)) {
         size_t plen = strlen(path);
         if (plen > 0 && plen + 2 < sizeof(probe_buf) && path[plen - 1] != '/') {
             snprintf(probe_buf, sizeof(probe_buf), "%s/", path);
@@ -189,7 +245,7 @@ const char* translate_path(const char* path, char* out_buf, size_t out_size) {
         }
     }
 
-    jstring jpath = env->NewStringUTF(query_path);
+    jstring jpath = utf8_to_jstring(env, query_path);
     if (!jpath) {
         if (env->ExceptionCheck()) env->ExceptionClear();
         return path;
@@ -205,7 +261,12 @@ const char* translate_path(const char* path, char* out_buf, size_t out_size) {
     const char* res_chars = env->GetStringUTFChars(jres, nullptr);
     if (res_chars) {
         if (res_chars[0] != '\0' && strcmp(res_chars, query_path) != 0) {
-            snprintf(out_buf, out_size, "%s", res_chars);
+            int n = snprintf(out_buf, out_size, "%s", res_chars);
+            if (n < 0 || static_cast<size_t>(n) >= out_size) {
+                env->ReleaseStringUTFChars(jres, res_chars);
+                env->DeleteLocalRef(jres);
+                return path;
+            }
             if (appended_slash) {
                 size_t olen = strlen(out_buf);
                 if (olen > 1 && out_buf[olen - 1] == '/') out_buf[olen - 1] = '\0';
@@ -255,9 +316,14 @@ const char* translate_path(const char* path, char* out_buf, size_t out_size) {
 
 // --- Hooked libc functions ---
 
+static inline bool open_needs_mode(int flags) {
+    return (flags & O_CREAT) != 0 || ((flags & O_TMPFILE) == O_TMPFILE);
+}
+
 int my_open(const char* pathname, int flags, ...) {
     mode_t mode = 0;
-    if (flags & O_CREAT) {
+    const bool needs_mode = open_needs_mode(flags);
+    if (needs_mode) {
         va_list ap;
         va_start(ap, flags);
         mode = static_cast<mode_t>(va_arg(ap, int));
@@ -266,12 +332,13 @@ int my_open(const char* pathname, int flags, ...) {
     ScopedGuard guard;
     char buf[PATH_MAX];
     const char* p = guard.active ? translate_path(pathname, buf, sizeof(buf)) : pathname;
-    return (flags & O_CREAT) ? open(p, flags, mode) : open(p, flags);
+    return needs_mode ? open(p, flags, mode) : open(p, flags);
 }
 
 int my_open64(const char* pathname, int flags, ...) {
     mode_t mode = 0;
-    if (flags & O_CREAT) {
+    const bool needs_mode = open_needs_mode(flags);
+    if (needs_mode) {
         va_list ap;
         va_start(ap, flags);
         mode = static_cast<mode_t>(va_arg(ap, int));
@@ -280,7 +347,7 @@ int my_open64(const char* pathname, int flags, ...) {
     ScopedGuard guard;
     char buf[PATH_MAX];
     const char* p = guard.active ? translate_path(pathname, buf, sizeof(buf)) : pathname;
-    return (flags & O_CREAT) ? open64(p, flags, mode) : open64(p, flags);
+    return needs_mode ? open64(p, flags, mode) : open64(p, flags);
 }
 
 int my_open_2(const char* pathname, int flags) {
@@ -292,7 +359,8 @@ int my_open_2(const char* pathname, int flags) {
 
 int my_openat(int dirfd, const char* pathname, int flags, ...) {
     mode_t mode = 0;
-    if (flags & O_CREAT) {
+    const bool needs_mode = open_needs_mode(flags);
+    if (needs_mode) {
         va_list ap;
         va_start(ap, flags);
         mode = static_cast<mode_t>(va_arg(ap, int));
@@ -301,12 +369,13 @@ int my_openat(int dirfd, const char* pathname, int flags, ...) {
     ScopedGuard guard;
     char buf[PATH_MAX];
     const char* p = guard.active ? translate_path(pathname, buf, sizeof(buf)) : pathname;
-    return (flags & O_CREAT) ? openat(dirfd, p, flags, mode) : openat(dirfd, p, flags);
+    return needs_mode ? openat(dirfd, p, flags, mode) : openat(dirfd, p, flags);
 }
 
 int my_openat64(int dirfd, const char* pathname, int flags, ...) {
     mode_t mode = 0;
-    if (flags & O_CREAT) {
+    const bool needs_mode = open_needs_mode(flags);
+    if (needs_mode) {
         va_list ap;
         va_start(ap, flags);
         mode = static_cast<mode_t>(va_arg(ap, int));
@@ -315,7 +384,14 @@ int my_openat64(int dirfd, const char* pathname, int flags, ...) {
     ScopedGuard guard;
     char buf[PATH_MAX];
     const char* p = guard.active ? translate_path(pathname, buf, sizeof(buf)) : pathname;
-    return (flags & O_CREAT) ? openat64(dirfd, p, flags, mode) : openat64(dirfd, p, flags);
+    return needs_mode ? openat64(dirfd, p, flags, mode) : openat64(dirfd, p, flags);
+}
+
+int my_openat_2(int dirfd, const char* pathname, int flags) {
+    ScopedGuard guard;
+    char buf[PATH_MAX];
+    const char* p = guard.active ? translate_path(pathname, buf, sizeof(buf)) : pathname;
+    return openat(dirfd, p, flags);
 }
 
 int my_access(const char* pathname, int mode) {
@@ -554,6 +630,7 @@ const HookEntry g_hooks[] = {
     {"openat", reinterpret_cast<void*>(my_openat)},
     {"openat64", reinterpret_cast<void*>(my_openat64)},
     {"__openat", reinterpret_cast<void*>(my_openat)},
+    {"__openat_2", reinterpret_cast<void*>(my_openat_2)},
     {"access", reinterpret_cast<void*>(my_access)},
     {"faccessat", reinterpret_cast<void*>(my_faccessat)},
     {"stat", reinterpret_cast<void*>(my_stat)},
@@ -586,6 +663,7 @@ const HookEntry g_hooks[] = {
     {"realpath", reinterpret_cast<void*>(my_realpath)},
     {"fopen", reinterpret_cast<void*>(my_fopen)},
     {"opendir", reinterpret_cast<void*>(my_opendir)},
+    {"dlopen", reinterpret_cast<void*>(my_dlopen)},
     {"android_dlopen_ext", reinterpret_cast<void*>(my_android_dlopen_ext)},
 };
 
@@ -624,25 +702,33 @@ bool patch_got_slot(void** slot, void* replacement, uintptr_t& last_writable_pag
         }
         last_writable_page = page_start;
     }
-    *slot = replacement;
+    __atomic_store_n(slot, replacement, __ATOMIC_RELEASE);
     return true;
 }
 
+struct SeenModule {
+    uintptr_t base;
+    const ElfW(Phdr)* phdr;
+    ElfW(Half) phnum;
+};
 constexpr int kMaxSeenBases = 1024;
-uintptr_t g_seen_bases[kMaxSeenBases];
+SeenModule g_seen_bases[kMaxSeenBases];
 int g_seen_count = 0;
 
 int phdr_callback(struct dl_phdr_info* info, size_t /*size*/, void* data) {
     int* patched_count = static_cast<int*>(data);
     if (!info->dlpi_name || info->dlpi_name[0] == '\0') return 0;
 
+    const uintptr_t base = static_cast<uintptr_t>(info->dlpi_addr);
     for (int i = 0; i < g_seen_count; ++i) {
-        if (g_seen_bases[i] == static_cast<uintptr_t>(info->dlpi_addr)) {
+        if (g_seen_bases[i].base == base &&
+            g_seen_bases[i].phdr == info->dlpi_phdr &&
+            g_seen_bases[i].phnum == info->dlpi_phnum) {
             return 0;
         }
     }
     if (g_seen_count < kMaxSeenBases) {
-        g_seen_bases[g_seen_count++] = static_cast<uintptr_t>(info->dlpi_addr);
+        g_seen_bases[g_seen_count++] = {base, info->dlpi_phdr, info->dlpi_phnum};
     }
 
     // Never patch ourselves, libc, or waxmoon's own libs
@@ -719,6 +805,10 @@ int phdr_callback(struct dl_phdr_info* info, size_t /*size*/, void* data) {
 
     if (!symtab || !strtab) return 0;
 
+#if !defined(__aarch64__)
+#error "vdroid_io.cpp requires arm64-v8a (AArch64)"
+#endif
+
     uintptr_t last_writable_page = 0;
     auto try_patch = [&](uint64_t r_offset, uint64_t r_info) {
         uint32_t sym_idx = ELF64_R_SYM(r_info);
@@ -756,7 +846,9 @@ int phdr_callback(struct dl_phdr_info* info, size_t /*size*/, void* data) {
             uint8_t byte = 0;
             while (p < end) {
                 byte = *p++;
-                result |= static_cast<uint64_t>(byte & 0x7f) << shift;
+                if (shift < 64) {
+                    result |= static_cast<uint64_t>(byte & 0x7f) << shift;
+                }
                 shift += 7;
                 if ((byte & 0x80) == 0) break;
             }
@@ -805,11 +897,24 @@ Java_com_ark_vdroid_waxmoon_engine_DexWaxmoonEngine_nativeInit(
     jclass j_class,
     jstring host_pkg
 ) {
-    if (g_initialized) return 0;
+    if (!j_class || !host_pkg) return -1;
+    pthread_mutex_lock(&g_patch_mutex);
+    if (g_initialized.load(std::memory_order_acquire)) {
+        pthread_mutex_unlock(&g_patch_mutex);
+        return 0;
+    }
     env->GetJavaVM(&g_vm);
     g_jclass = static_cast<jclass>(env->NewGlobalRef(j_class));
-    g_gnp_mid = env->GetStaticMethodID(g_jclass, "gnp", "(Ljava/lang/String;I)Ljava/lang/String;");
+    g_gnp_mid = g_jclass
+        ? env->GetStaticMethodID(g_jclass, "gnp", "(Ljava/lang/String;I)Ljava/lang/String;")
+        : nullptr;
     if (!g_gnp_mid) {
+        if (env->ExceptionCheck()) env->ExceptionClear();
+        if (g_jclass) {
+            env->DeleteGlobalRef(g_jclass);
+            g_jclass = nullptr;
+        }
+        pthread_mutex_unlock(&g_patch_mutex);
         LOGW("Failed to find o.e.j.gnp");
         return -1;
     }
@@ -831,7 +936,8 @@ Java_com_ark_vdroid_waxmoon_engine_DexWaxmoonEngine_nativeInit(
 
     int patched = 0;
     dl_iterate_phdr(phdr_callback, &patched);
-    g_initialized = true;
+    g_initialized.store(true, std::memory_order_release);
+    pthread_mutex_unlock(&g_patch_mutex);
     LOGI("Installed GOT I/O hooks: %d slots patched", patched);
     return patched;
 }
