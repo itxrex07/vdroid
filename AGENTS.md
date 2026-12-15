@@ -25,3 +25,17 @@ Read the latest logs from a connected device (debug builds):
 adb shell run-as com.ark.vdroid.waxmoon ls -la files/logs
 adb shell run-as com.ark.vdroid.waxmoon cat files/logs/waxmoon-$(date +%Y-%m-%d).log
 ```
+
+## Agent skills
+
+### Issue tracker
+
+Local markdown files under `.scratch/`. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+Default canonical labels (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`). See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context (`GLOSSARY.md` and `docs/adr/` at the repo root). See `docs/agents/domain.md`.

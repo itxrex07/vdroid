@@ -22,5 +22,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "vdroid-waxmoon"
-include(":app")
+rootProject.name = "vdroid"
+include(":app", ":container", ":container-microg")

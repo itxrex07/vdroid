@@ -4,13 +4,13 @@ plugins {
 }
 
 android {
-    namespace = "com.ark.vdroid.waxmoon"
+    namespace = "com.ark.vdroid"
     compileSdk {
         version = release(37)
     }
 
     defaultConfig {
-        applicationId = "com.ark.vdroid.waxmoon"
+        applicationId = "com.ark.vdroid"
         minSdk = 24
         targetSdk = 33
         versionCode = 1
@@ -19,12 +19,6 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {
             abiFilters += "arm64-v8a"
-        }
-    }
-
-    externalNativeBuild {
-        cmake {
-            path = file("src/main/cpp/CMakeLists.txt")
         }
     }
 
@@ -48,6 +42,8 @@ android {
 }
 
 dependencies {
+    implementation(project(":container"))
+    implementation(project(":container-microg"))
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.compose.material3)
@@ -57,6 +53,7 @@ dependencies {
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     testImplementation(libs.junit)
+    testImplementation(libs.kotlinx.coroutines.test)
     androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)
     androidTestImplementation(libs.androidx.espresso.core)

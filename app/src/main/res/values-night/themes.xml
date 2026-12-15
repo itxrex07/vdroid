@@ -1,19 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-
-    <style name="Theme.Vdroidwaxmoon" parent="android:Theme.DeviceDefault.NoActionBar" />
-
-    <style name="Theme.Vdroidwaxmoon.GuestSplash" parent="Theme.Vdroidwaxmoon">
-        <item name="android:windowDisablePreview">true</item>
-        <item name="android:windowAnimationStyle">@null</item>
-        <item name="android:windowBackground">@drawable/bg_guest_splash</item>
-    </style>
-
-    <style name="Theme.Vdroidwaxmoon.Translucent" parent="android:Theme.DeviceDefault.NoActionBar">
-        <item name="android:windowIsTranslucent">true</item>
-        <item name="android:windowBackground">@android:color/transparent</item>
-        <item name="android:windowContentOverlay">@null</item>
-        <item name="android:windowNoTitle">true</item>
-        <item name="android:backgroundDimEnabled">false</item>
-    </style>
+    <style name="Theme.Vdroid" parent="android:Theme.DeviceDefault.NoActionBar" />
 </resources>
